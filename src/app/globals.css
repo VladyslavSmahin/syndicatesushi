@@ -79,8 +79,6 @@
   --modal-body-pt: 22px;    /* верхній відступ контенту модалки */
   --promo-cols: repeat(3, 1fr);
   --map-cols: 1.6fr 1fr;
-  --footer-cols: 1.6fr 1fr 1.2fr;
-  --footer-gap: 60px;
   --modal-cols: 450px 1fr;
   --modal-w: 900px;         /* ширина модалки товару */
   --modal-pad-x: 88px;      /* боковий відступ модалки — місце під стрілки гортання */
@@ -494,8 +492,6 @@ textarea.form-input { resize: vertical; min-height: 120px; font-family: var(--fo
     --modal-body-pt: 10px;   /* майже без відступу над назвою */
     --promo-cols: 1fr;
     --map-cols: 1fr;
-    --footer-cols: 1fr 1fr;
-    --footer-gap: 40px;
     --modal-cols: 1fr;
     --header-h: 72px;
     --py: 36px;
@@ -552,7 +548,6 @@ textarea.form-input { resize: vertical; min-height: 120px; font-family: var(--fo
     --h2-size: 32px;
     --menu-cols: repeat(2, minmax(0, 1fr));   /* 2 картки в ряд на телефоні */
     --review-cols: 1;              /* один відгук на екран — для читабельності */
-    --footer-cols: 1fr;
     --py: 28px;
     --hero-pt: 104px;
     --head-mb: 12px;
@@ -993,3 +988,69 @@ body {
 
 /* 404 (not-found.tsx): сторінка рівно в екран, без прокрутки — інакше на телефоні стрибає висота і блимає анімація */
 html:has(.nf404), body:has(.nf404) { overflow: hidden; }
+
+/* ── Футер (компактний) ── */
+.ft { background: var(--bg-dark); border-top: 1px solid var(--border); padding: 36px var(--page-pad) 20px; }
+.ft-in { max-width: 1440px; margin: 0 auto; }
+.ft-top { display: grid; grid-template-columns: 1.3fr auto 1.2fr; gap: 20px 56px; align-items: start; }
+.ft-name { font-family: var(--font-display); font-size: 20px; font-weight: 700; letter-spacing: 4px; text-transform: uppercase; color: var(--text-primary); }
+.ft-name span { color: var(--accent); margin: 0 4px; }
+.ft-tagline { margin: 8px 0 0; font-size: 14px; line-height: 1.5; color: var(--text-secondary); }
+.ft-contacts { display: flex; flex-direction: column; gap: 8px; }
+.ft-phones { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+.ft-phones a { font-size: 16px; color: var(--text-primary); text-decoration: none; white-space: nowrap; }
+.ft-addr { font-size: 14px; line-height: 1.5; color: var(--text-secondary); }
+.ft-social { display: flex; gap: 8px; margin-top: 2px; }
+.ft-social a { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border-light); color: var(--text-secondary); text-decoration: none; transition: border-color 0.2s, color 0.2s; }
+.ft-links { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 32px; justify-content: end; }
+.ft-links a { font-size: 14px; color: var(--text-secondary); text-decoration: none; transition: color 0.2s; }
+.ft-bottom { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 24px; font-size: 12px; letter-spacing: 1px; line-height: 1.5; color: var(--text-secondary); }
+.ft-dev a { display: inline-flex; align-items: center; gap: 6px; color: var(--text-primary); text-decoration: none; white-space: nowrap; transition: color 0.2s; }
+.ft-tag { font-family: var(--font-display); font-style: italic; font-size: 15px; letter-spacing: 0; }
+/* кнопка «вгору» (fixed, праворуч унизу) не має перекривати край нижнього рядка — текст відступає справа */
+/* FAB «Фільтр» ховається, поки видно футер (клас на <html> ставить Footer) — інакше закриває підпис */
+.filter-fab { transition: opacity 0.2s; }
+html.ft-visible .filter-fab { opacity: 0; pointer-events: none; }
+@media (min-width: 861px) { .ft-bottom { padding-right: 24px; } }
+@media (min-width: 1100px) { .ft-links { grid-template-columns: repeat(3, max-content); } }
+@media (hover: hover) {
+  .ft-links a:hover { color: var(--text-primary); }
+  .ft-social a:hover { border-color: var(--accent); color: var(--accent); }
+  .ft-dev a:hover, .ft-phones a:hover { color: var(--accent); }
+}
+@media (max-width: 860px) {
+  .ft { padding: 28px var(--page-pad) 18px; }
+  .ft-bottom { padding-right: 48px; }
+  /* планшет і телефон: один стовпчик, посилання рядком — без порожніх колонок */
+  .ft-top { grid-template-columns: 1fr; gap: 14px; }
+  .ft-links { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 6px 20px; }
+}
+@media (max-width: 520px) {
+  .ft { padding: 22px var(--page-pad) 16px; }
+  .ft-name { font-size: 17px; letter-spacing: 3px; }
+  .ft-tagline { margin-top: 4px; font-size: 13px; }
+  .ft-phones a { font-size: 15px; }
+  .ft-addr { font-size: 13px; }
+  .ft-links { gap: 6px 16px; }
+  .ft-links a { font-size: 13px; }
+  .ft-bottom { margin-top: 16px; padding-top: 12px; padding-right: 52px; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 11px; letter-spacing: 0.5px; }
+  .ft-tag { display: none; }
+}
+
+/* ── Рекламний рядок розробника в герої (під адресою) ──
+   Кольори сайту, але «кодовий» вигляд (моноширинний шрифт, </>, пунктир) — видно, що це інша тема, не меню.
+   Один рядок-посилання: клік одразу відкриває Telegram. */
+.dev-ad { --dev-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; display: flex; flex-direction: column; align-items: flex-start; margin-top: 16px; }
+.dev-ad-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; padding: 4px 12px; border: 1px dashed color-mix(in srgb, var(--gold) 55%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--gold) 7%, transparent); color: var(--text-primary); font-family: var(--dev-mono); font-size: 11px; letter-spacing: 0.2px; line-height: 1.3; text-align: left; text-decoration: none; cursor: pointer; transition: border-color 0.2s, background 0.2s; }
+.dev-ad-toggle i { font-style: normal; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; color: var(--text-secondary); padding-right: 8px; border-right: 1px solid color-mix(in srgb, var(--gold) 45%, transparent); white-space: nowrap; }
+.dev-ad-toggle b { font-weight: 700; color: var(--gold); white-space: nowrap; }
+.dev-ad-toggle svg { flex-shrink: 0; color: var(--gold); }
+@media (hover: hover) { .dev-ad-toggle:hover { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 12%, transparent); } }
+@media (max-width: 860px) {
+  .dev-ad { order: 6; align-items: center; margin-top: -8px; }
+}
+/* телефон: щільніше, щоб «Реклама | </> текст» лишався одним рядком */
+@media (max-width: 520px) {
+  .dev-ad-toggle { gap: 6px; padding: 4px 8px; font-size: 10px; letter-spacing: 0; }
+  .dev-ad-toggle i { padding-right: 6px; letter-spacing: 0.6px; }
+}

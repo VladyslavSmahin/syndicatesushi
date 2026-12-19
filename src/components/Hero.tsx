@@ -7,6 +7,7 @@ import HeroBgLayer from "./HeroBgLayer";
 import SearchBox from "./SearchBox";
 import type { Product } from "@/lib/types";
 import { Icon } from "./icons";
+import DevAd from "./DevAd";
 import { useEffect, useState } from "react";
 import { kyivNow, parseHours } from "@/lib/kyivTime";
 
@@ -100,6 +101,7 @@ export default function Hero({
               <span style={{ borderBottom: "1px dashed var(--border-light)" }}>{contacts.address}</span>
             </a>
           )}
+          <DevAd />
         </div>
 
         {/* right — вертикальний промо-слайдер */}

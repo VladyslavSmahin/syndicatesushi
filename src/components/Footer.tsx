@@ -1,34 +1,12 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { Icon } from "./icons";
 import { TEXTS } from "@/data/site";
+import { DEVELOPER } from "@/data/developer";
 import { useContacts } from "@/features/publicData";
 import { sitePhones, telHref } from "@/lib/contacts";
-
-function FooterCol({ title, items }: { title: string; items: { label: string; href: string }[] }) {
-  return (
-    <div>
-      <h4 style={{ fontSize: 13, fontWeight: 500, letterSpacing: 3, textTransform: "uppercase", color: "var(--text-primary)", marginBottom: 22 }}>
-        {title}
-      </h4>
-      <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 12 }}>
-        {items.map((it) => (
-          <li key={it.label}>
-            <Link
-              href={it.href}
-              style={{ fontSize: 16, fontWeight: 400, color: "var(--text-secondary)", textDecoration: "none", transition: "color 0.2s" }}
-              onMouseEnter={(e) => { e.currentTarget.style.color = "var(--text-primary)"; }}
-              onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-secondary)"; }}
-            >
-              {it.label}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
 
 // «Доставка і оплата» — окремої сторінки немає, умови описані в оферті
 const INFO_LINKS = [
@@ -39,59 +17,71 @@ const INFO_LINKS = [
   { label: "Політика конфіденційності", href: "/privacy" },
 ];
 
+// Компактний футер: стилі — .ft* у globals.css (на телефоні все в один стовпчик, посилання рядком)
 export default function Footer() {
   const contacts = useContacts();
+  const ref = useRef<HTMLElement>(null);
+
+  // поки футер на екрані — ховаємо мобільний FAB «Фільтр» (стиль html.ft-visible .filter-fab), щоб не закривав текст
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => document.documentElement.classList.toggle("ft-visible", e.isIntersecting));
+    io.observe(el);
+    return () => { io.disconnect(); document.documentElement.classList.remove("ft-visible"); };
+  }, []);
+  const socials = ([
+    ["Instagram", Icon.Instagram, contacts.instagram],
+    ["Telegram", Icon.Telegram, contacts.telegram],
+    ["Facebook", Icon.Facebook, contacts.facebook],
+  ] as const).filter(([, , href]) => href);
+
   return (
-    <footer style={{ background: "var(--bg-dark)", borderTop: "1px solid var(--border)", padding: "var(--py) var(--page-pad) 40px" }}>
-      <div style={{ maxWidth: 1440, margin: "0 auto" }}>
-        <div style={{ display: "grid", gridTemplateColumns: "var(--footer-cols)", gap: "var(--footer-gap)", marginBottom: 64 }}>
-          <div>
-            <div style={{ fontFamily: "var(--font-display)", fontSize: 22, fontWeight: 700, letterSpacing: 4, textTransform: "uppercase", color: "var(--text-primary)" }}>
-              Sushi<span style={{ color: "var(--accent)", margin: "0 4px" }}>·</span>Syndicate
+    <footer className="ft" ref={ref}>
+      <div className="ft-in">
+        <div className="ft-top">
+          <div className="ft-brand">
+            <div className="ft-name">
+              Sushi<span>·</span>Syndicate
             </div>
-            <p style={{ fontSize: 15, fontWeight: 400, color: "var(--text-secondary)", lineHeight: 1.7, marginTop: 20, maxWidth: 280 }}>
-              {TEXTS.footerTagline}
-            </p>
+            <p className="ft-tagline">{TEXTS.footerTagline}</p>
           </div>
 
-          <FooterCol title="Інформація" items={INFO_LINKS} />
-
-          <div>
-            <h4 style={{ fontSize: 13, fontWeight: 500, letterSpacing: 3, textTransform: "uppercase", color: "var(--text-primary)", marginBottom: 22 }}>
-              Контакти
-            </h4>
-            <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 10 }}>
+          <div className="ft-contacts">
+            <div className="ft-phones">
               {sitePhones(contacts).map((ph) => (
-                <a key={ph} href={telHref(ph)} style={{ fontSize: 17, fontWeight: 400, color: "var(--text-primary)", textDecoration: "none" }}>{ph}</a>
+                <a key={ph} href={telHref(ph)}>{ph}</a>
               ))}
             </div>
-            <div style={{ fontSize: 15, fontWeight: 400, color: "var(--text-secondary)", lineHeight: 1.7, marginBottom: 20 }}>
-              {contacts.address}<br />{contacts.hours}
-            </div>
-            <div style={{ display: "flex", gap: 10 }}>
-              {([["Instagram", Icon.Instagram, contacts.instagram], ["Telegram", Icon.Telegram, contacts.telegram], ["Facebook", Icon.Facebook, contacts.facebook]] as const).filter(([, , href]) => href).map(([label, IconC, href]) => (
-                <a
-                  key={label}
-                  href={href}
-                  aria-label={label}
-                  style={{ width: 36, height: 36, border: "1px solid var(--border-light)", color: "var(--text-secondary)", display: "flex", alignItems: "center", justifyContent: "center", textDecoration: "none", transition: "all 0.2s" }}
-                  onMouseEnter={(e) => { e.currentTarget.style.borderColor = "var(--accent)"; e.currentTarget.style.color = "var(--accent)"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--border-light)"; e.currentTarget.style.color = "var(--text-secondary)"; }}
-                >
-                  <IconC width="16" height="16" />
-                </a>
-              ))}
-            </div>
+            <div className="ft-addr">{contacts.address} · {contacts.hours}</div>
+            {socials.length > 0 && (
+              <div className="ft-social">
+                {socials.map(([label, IconC, href]) => (
+                  <a key={label} href={href} aria-label={label}>
+                    <IconC width="15" height="15" />
+                  </a>
+                ))}
+              </div>
+            )}
           </div>
+
+          <nav className="ft-links" aria-label="Інформація">
+            {INFO_LINKS.map((it) => (
+              <Link key={it.label} href={it.href}>{it.label}</Link>
+            ))}
+          </nav>
         </div>
 
-        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 32, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
-          <div style={{ fontSize: 13, fontWeight: 400, letterSpacing: 2, color: "var(--text-secondary)" }}>
-            © 2025 SUSHI SYNDICATE · ТУЛЬЧИН, ВІННИЦЬКА ОБЛАСТЬ
-          </div>
-          <div style={{ fontFamily: "var(--font-display)", fontStyle: "italic", fontSize: 17, color: "var(--text-secondary)" }}>
-            {TEXTS.tagline}
-          </div>
+        <div className="ft-bottom">
+          <span>© 2025 SUSHI SYNDICATE · ТУЛЬЧИН, ВІННИЦЬКА ОБЛАСТЬ</span>
+          <span className="ft-dev">
+            {DEVELOPER.pitch} —{" "}
+            <a href={DEVELOPER.href} target="_blank" rel="noopener noreferrer">
+              <Icon.Telegram width="13" height="13" />
+              {DEVELOPER.handle}
+            </a>
+          </span>
+          <span className="ft-tag">{TEXTS.tagline}</span>
         </div>
       </div>
     </footer>

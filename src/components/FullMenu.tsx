@@ -254,6 +254,7 @@ export default function FullMenu({
           <button
             onClick={() => setSheetOpen(true)}
             aria-label="Фільтри"
+            className="filter-fab"
             style={{
               position: "fixed", left: "var(--fab-left, 14px)", bottom: "var(--fab-bottom, 78px)", zIndex: 95,
               height: 40, padding: "0 13px", borderRadius: 20,
