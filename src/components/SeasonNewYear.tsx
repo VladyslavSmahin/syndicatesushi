@@ -76,6 +76,7 @@ const SURFACES: { sel: string; kind: Kind; max: number; cw: number; fill: number
 interface Puff {
   x: number; y: number; vx: number; vy: number; r: number; a: number; age: number; from: Pile;
   to?: Pile; tfx?: number; // сніжинку несе вітром на цю поверхню, у точку tfx (частка ширини)
+  ph?: number; // фаза завихрення: у кожної сніжинки свій шлях у потоці
 }
 const GUST_LEN = 1.8;      // скільки триває порив у одній точці, с
 const GUST_TRAVEL = 1.1;   // за скільки порив проходить екран, с
@@ -679,15 +680,24 @@ export default function SeasonNewYear() {
         if (p.drift <= 0 || t < p.driftAt || p.alpha < 0.9) continue;
         const d = p.driftDir, y0 = p.top - sy;
         if (!gusting) { gustT0 = t; gustDir = d; gustS = 0.4; gustAt = Math.max(gustAt, t + 5); }
-        for (let k = Math.min(p.drift, 2); k > 0; k--, p.drift--) {
+        // Хуртовина — не струмінь: сніжинки влітають нерівними жменями, розкидані по висоті й углиб за краєм екрана,
+        // з різною швидкістю, і кожну крутить власне завихрення. Частину проносить повз — вони падають де доведеться.
+        const side = () => (d > 0 ? -15 - Math.random() * 260 : W + 15 + Math.random() * 260);
+        const high = () => Math.max(wireTop + 5 + Math.random() * 60, y0 - 30 - Math.random() * 560);
+        const burst = Math.random() < 0.4 ? 0 : 1 + ((Math.random() * 4) | 0);
+        for (let k = Math.min(p.drift, burst); k > 0; k--, p.drift--) {
           const m = 2 * ((Math.random() * (p.mounds.length / 2)) | 0);
           const g = (Math.random() + Math.random() + Math.random() - 1.5) * 1.3; // ≈ нормальний розподіл довкола центру горбка
           puffs.push({
-            x: d > 0 ? -15 : W + 15, y: Math.max(wireTop + 5 + Math.random() * 40, y0 - 60 - Math.random() * 300), from: p, age: 0.5,
-            vx: d * (240 + Math.random() * 180), vy: 25 + Math.random() * 45, r: 0.8 + Math.random() * 1.1, a: 0.55 + Math.random() * 0.4,
+            x: side(), y: high(), from: p, age: 0.5, ph: Math.random() * TAU,
+            vx: d * (130 + Math.random() * 300), vy: -35 + Math.random() * 120, r: 0.6 + Math.random() * 1.4, a: 0.4 + Math.random() * 0.55,
             to: p, tfx: Math.min(0.98, Math.max(0.02, p.mounds[m] + g * p.mounds[m + 1])),
           });
         }
+        if (burst && puffs.length < MAX_PUFFS && Math.random() < 0.7) puffs.push({
+          x: side(), y: high() + Math.random() * 160, from: p, age: 0.5, ph: Math.random() * TAU,
+          vx: d * (160 + Math.random() * 320), vy: -40 + Math.random() * 90, r: 0.5 + Math.random() * 1.1, a: 0.3 + Math.random() * 0.45,
+        });
       }
       // --- здуті сніжинки: несе вітром, тягне вниз, сідають на інші картки ---
       if (puffs.length) {
@@ -704,9 +714,13 @@ export default function SeasonNewYear() {
               if (q.y > surf + 30) { q.to = undefined; } // промахнулась — далі летить сама
               else {
                 const rem = Math.max(0.06, (surf - q.y) / Math.max(50, q.vy));
-                q.vx += ((p.left + q.tfx! * p.w - q.x) / rem - q.vx) * Math.min(1, 5 * dt);
+                // далеко від поверхні сніжинку несе потік із завихреннями; що ближче — то точніше вітер кладе її в горбок
+                const near = 1 - Math.min(1, Math.max(0, (surf - q.y - 25) / 170)), ph = q.ph ?? 0;
+                const tx = (Math.sin(q.y * 0.017 + t * 2.3 + ph) + Math.sin(q.x * 0.011 - t * 1.6 + ph * 1.7)) * 85;
+                const ty = (Math.cos(q.x * 0.015 + t * 2.0 + ph) + Math.sin(q.y * 0.021 + t * 3.1 + ph * 2.3)) * 55;
+                q.vx += ((p.left + q.tfx! * p.w - q.x) / rem - q.vx) * Math.min(1, (0.9 + 4.1 * near) * dt);
                 q.vy += (120 - q.vy) * 1.5 * dt;
-                q.x += q.vx * dt; q.y += q.vy * dt;
+                q.x += (q.vx + tx * (1 - near)) * dt; q.y += (q.vy + ty * (1 - near)) * dt;
                 const size = q.r * 2.4;
                 c.globalAlpha = q.a;
                 c.drawImage(sharp, q.x - size / 2, q.y - size / 2, size, size);
@@ -718,7 +732,9 @@ export default function SeasonNewYear() {
           const air = gusting ? gust(q.x) * gustDir * gustS * 280 : 0;
           q.vx += (air + wind - q.vx) * 1.6 * dt;
           q.vy += (150 - q.vy * 1.5) * dt; // сила тяжіння й опір повітря: падає не швидше ≈100 px/с
-          q.x += q.vx * dt; q.y += q.vy * dt;
+          const eddy = q.ph === undefined ? 0 : Math.min(1, Math.abs(q.vx) / 160); // завихрення — лише в швидкому потоці
+          q.x += (q.vx + Math.sin(q.y * 0.017 + t * 2.3 + (q.ph ?? 0)) * 70 * eddy) * dt;
+          q.y += (q.vy + Math.cos(q.x * 0.015 + t * 2.0 + (q.ph ?? 0)) * 50 * eddy) * dt;
           if (q.y > H + 10 || q.x < -30 || q.x > W + 30) continue;
           if (q.vy > 0) {
             const p = landOn(q.x, q.y, q.vy * dt, q.age < 0.5 ? q.from : undefined);

@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useDbOrders, dbSetOrderStatus, dbSetOrderReadyTime, dbSetOrderPaid, orderScheduleLabel, type DbOrder, type OrderStatus } from "@/features/admin/db";
-import { ORDER_FLOW } from "@/lib/orderStatus";
+import { useDbOrders, dbSetOrderStatus, dbAcceptOrder, dbSetOrderReadyTime, dbSetOrderPaid, dbOrderEvents, orderScheduleLabel, type DbOrder, type OrderEvent, type OrderStatus } from "@/features/admin/db";
+import { ORDER_FLOW, ORDER_STATUS_LABEL, READY_PRESETS_MIN, canMoveStatus, isOrderStatus } from "@/lib/orderStatus";
 import { kyivNow } from "@/lib/kyivTime";
 import s from "@/components/admin/admin.module.css";
 
@@ -16,7 +16,7 @@ const COLUMNS: { value: OrderStatus; label: string; accent: string }[] = [
   { value: "canceled", label: "Скасовані", accent: "#8A8A8A" },
 ];
 // «на котру буде готове»: швидкі кнопки від поточного часу (хвилини)
-const READY_PRESETS = [30, 45, 60, 90];
+const READY_PRESETS = READY_PRESETS_MIN;
 /** сьогоднішня дата (локальна) у форматі поля дати */
 const today = () => new Date().toLocaleDateString("en-CA");
 const plusMinutes = (min: number) => {
@@ -37,7 +37,8 @@ export default function OrdersBoardPage() {
   const [visibleCol, setVisibleCol] = useState(0);
   const onBoardScroll = () => {
     const el = boardRef.current;
-    if (el && el.clientWidth) setVisibleCol(Math.round(el.scrollLeft / el.clientWidth));
+    const step = el ? ((el.children[1] as HTMLElement | undefined)?.offsetLeft ?? el.clientWidth) : 0; // ширина колонки з проміжком
+    if (el && step) setVisibleCol(Math.round(el.scrollLeft / step));
   };
   const showCol = (i: number) => {
     const el = boardRef.current;
@@ -63,15 +64,22 @@ export default function OrdersBoardPage() {
     return map;
   }, [local, dateFilter]);
 
-  const move = async (id: string, to: OrderStatus) => {
+  // «В процесі» — спершу питаємо, на котру буде готове (вікно AcceptDialog)
+  const [accepting, setAccepting] = useState<DbOrder | null>(null);
+
+  const move = async (id: string, to: OrderStatus, readyTime?: string | null) => {
     const cur = local.find((o) => o.id === id);
-    if (!cur || cur.status === to) return;
-    setLocal((prev) => prev.map((o) => (o.id === id ? { ...o, status: to } : o)));
+    if (!cur || !canMoveStatus(cur.status, to)) return; // цикл іде лише вперед
+    if (to === "confirmed" && hasTracking && readyTime === undefined) { setAccepting(cur); return; }
+    setLocal((prev) => prev.map((o) => (o.id === id ? { ...o, status: to, ...(readyTime ? { readyTime } : {}) } : o)));
+    // телефон: дошка одразу зсувається — ліворуч новий статус замовлення, праворуч наступний крок
+    if (to !== "canceled" && window.matchMedia("(max-width: 700px)").matches) showCol(COLUMNS.findIndex((c) => c.value === to));
     pending.current.add(id);
     try {
-      await dbSetOrderStatus(id, to);
+      if (to === "confirmed" && hasTracking) await dbAcceptOrder(id, readyTime ?? null);
+      else await dbSetOrderStatus(id, to);
     } catch {
-      setLocal((prev) => prev.map((o) => (o.id === id ? { ...o, status: cur.status } : o))); // відкат
+      setLocal((prev) => prev.map((o) => (o.id === id ? cur : o))); // відкат
     } finally {
       pending.current.delete(id);
       if (pending.current.size === 0) refetch(); // підтягуємо з БД, коли всі переміщення завершені
@@ -108,8 +116,8 @@ export default function OrdersBoardPage() {
 
       <div className={s.boardTabs} role="tablist">
         {COLUMNS.map((col, i) => (
-          <button key={col.value} type="button" role="tab" aria-selected={visibleCol === i}
-            className={`${s.boardTab} ${visibleCol === i ? s.boardTabActive : ""}`} onClick={() => showCol(i)}>
+          <button key={col.value} type="button" role="tab" aria-selected={i === visibleCol || i === visibleCol + 1}
+            className={`${s.boardTab} ${i === visibleCol || i === visibleCol + 1 ? s.boardTabActive : ""}`} onClick={() => showCol(i)}>
             <span style={{ width: 8, height: 8, borderRadius: 8, background: col.accent }} />
             {col.label} · {byCol[col.value].length}
           </button>
@@ -144,10 +152,8 @@ export default function OrdersBoardPage() {
                   list.map((o) => (
                     <BoardCard key={o.id} order={o} accent={col.accent}
                       onDragStart={() => setDragId(o.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
-                      onPrev={prevOf(o.status) ? () => move(o.id, prevOf(o.status)!) : undefined}
                       onNext={nextOf(o.status) ? () => move(o.id, nextOf(o.status)!) : undefined}
                       nextLabel={COLUMNS.find((c) => c.value === nextOf(o.status))?.label}
-                      prevLabel={o.status === "canceled" ? "Відновити" : undefined}
                       onCancel={o.status !== "canceled" && o.status !== "done" ? () => { if (confirm(`Скасувати замовлення — ${o.customerName}, ${o.total} грн?`)) move(o.id, "canceled"); } : undefined}
                       tracking={hasTracking} onReady={(t) => setReady(o.id, t)} onPaid={(v) => setPaid(o.id, v)} />
                   ))
@@ -157,12 +163,87 @@ export default function OrdersBoardPage() {
           );
         })}
       </div>
+      {accepting && (
+        <AcceptDialog order={accepting} onClose={() => setAccepting(null)}
+          onAccept={(t) => { const id = accepting.id; setAccepting(null); move(id, "confirmed", t); }} />
+      )}
     </div>
   );
 }
 
-// стрілки ведуть робочим потоком; скасоване можна лише повернути в «Нові» (скасувати — окремою кнопкою в картці)
-const prevOf = (st: OrderStatus): OrderStatus | null => { if (st === "canceled") return "new"; const i = ORDER_FLOW.indexOf(st); return i > 0 ? ORDER_FLOW[i - 1] : null; };
+/** Вікно «Коли буде готове?» при переведенні в «В процесі». За замовчуванням — час, який обрав клієнт (якщо обрав). */
+function AcceptDialog({ order, onAccept, onClose }: { order: DbOrder; onAccept: (time: string | null) => void; onClose: () => void }) {
+  const [time, setTime] = useState(order.readyTime ?? order.scheduledTime ?? "");
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Коли буде готове" onClick={onClose}
+      style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div onClick={(e) => e.stopPropagation()}
+        style={{ width: "100%", maxWidth: 380, background: "var(--bg-elevated)", border: "1px solid var(--border)", borderRadius: 12, padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
+        <div>
+          <p style={{ margin: 0, fontFamily: "var(--font-display)", fontWeight: 700, fontSize: 16, color: "var(--text-primary)" }}>Коли буде готове?</p>
+          <p className={s.hint} style={{ margin: "4px 0 0", fontSize: 12 }}>{order.customerName} · {order.total} грн. Клієнт побачить цей час у повідомленні.</p>
+        </div>
+        {order.scheduledTime && (
+          <p style={{ margin: 0, fontSize: 12, color: "var(--accent)" }}>
+            🕒 Клієнт просив {order.deliveryType === "delivery" ? "доставити" : "забрати"}: {orderScheduleLabel(order)}
+          </p>
+        )}
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 12 }}>
+          <span style={{ color: "var(--text-secondary)" }}>Готове о</span>
+          <input type="time" className={`${s.input} ${s.readyInput}`} value={time} onChange={(e) => setTime(e.target.value)} aria-label="На котру буде готове" autoFocus />
+          <span style={{ color: "var(--text-secondary)" }}>або через</span>
+          {READY_PRESETS.map((m) => (
+            <button key={m} type="button" className={s.readyChip} onClick={() => setTime(plusMinutes(m))} title={`Через ${m} хв`}>{m}</button>
+          ))}
+          <span style={{ color: "var(--text-secondary)" }}>хв</span>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+          <button type="button" className={`${s.btn} ${s.btnGhost} ${s.btnSmall}`} onClick={onClose}>Не зараз</button>
+          <button type="button" className={`${s.btn} ${s.btnGhost} ${s.btnSmall}`} onClick={() => onAccept(null)}>Прийняти без часу</button>
+          <button type="button" className={`${s.btn} ${s.btnSmall}`} disabled={!time} onClick={() => onAccept(time)}>Прийняти{time ? ` — о ${time}` : ""}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const evTime = (iso: string) => new Date(iso).toLocaleString("uk-UA", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const stLabel = (v: string | null) => (isOrderStatus(v) ? ORDER_STATUS_LABEL[v] : v ?? "—");
+const evText = (e: OrderEvent) =>
+  e.kind === "status" ? `${stLabel(e.from)} → ${stLabel(e.to)}`
+    : e.kind === "ready_time" ? (e.to ? `Готове о ${e.to}` : "Час готовності прибрано")
+      : e.to === "yes" ? "Оплачено" : "Знято «Оплачено»";
+const evWho = (e: OrderEvent) => (e.source === "telegram" ? `${e.actor ?? "хтось"} · Telegram` : e.source === "site" ? `${e.actor ?? "акаунт"} · сайт` : "система");
+
+/** Історія картки (відкривається маленькою «і» внизу картки): хто й коли що змінив. Вантажиться лише коли відкрили. */
+function OrderHistory({ order }: { order: DbOrder }) {
+  const [events, setEvents] = useState<OrderEvent[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setFailed(false);
+    dbOrderEvents(order.id).then((e) => { if (alive) setEvents(e); }).catch(() => { if (alive) setFailed(true); });
+    return () => { alive = false; };
+  }, [order.id, order.status, order.readyTime, order.paid]); // картка змінилась — історію перечитуємо
+  return (
+        <div className={s.historyList}>
+          <div><span>{evTime(order.createdAt)}</span><span>Замовлення створено</span></div>
+          {failed ? <div><span /><span>Не вдалося завантажити історію</span></div>
+            : !events ? <div><span /><span>Завантаження…</span></div>
+              : events.length === 0 ? <div><span /><span>Змін ще не було</span></div>
+                : events.map((e, i) => (
+                  <div key={i}><span>{evTime(e.at)}</span><span>{evText(e)} <em>{evWho(e)}</em></span></div>
+                ))}
+        </div>
+  );
+}
+
+// стрілка веде робочим потоком лише вперед; скасувати — окремою кнопкою в картці (доки не видано)
 const nextOf = (st: OrderStatus): OrderStatus | null => { const i = ORDER_FLOW.indexOf(st); return i >= 0 && i < ORDER_FLOW.length - 1 ? ORDER_FLOW[i + 1] : null; };
 
 /** «Буде готове о»: швидкі кнопки від поточного часу або точний час; збереження — окремою кнопкою, щоб клієнту не летіло по повідомленню на кожну цифру. */
@@ -189,10 +270,10 @@ function ReadyTime({ value, onSave }: { value: string | null; onSave: (t: string
   );
 }
 
-function BoardCard({ order, accent, onDragStart, onDragEnd, onPrev, onNext, nextLabel, prevLabel, onCancel, tracking, onReady, onPaid }: {
+function BoardCard({ order, accent, onDragStart, onDragEnd, onNext, nextLabel, onCancel, tracking, onReady, onPaid }: {
   order: DbOrder; accent: string;
   onDragStart: () => void; onDragEnd: () => void;
-  onPrev?: () => void; onNext?: () => void; nextLabel?: string; prevLabel?: string;
+  onNext?: () => void; nextLabel?: string;
   onCancel?: () => void;
   /** у БД є поля стеження (час готовності, оплата, Telegram) */
   tracking: boolean; onReady: (t: string | null) => void; onPaid: (v: boolean) => void;
@@ -201,8 +282,9 @@ function BoardCard({ order, accent, onDragStart, onDragEnd, onPrev, onNext, next
   const cooking = order.status === "new" || order.status === "confirmed";
   const time = new Date(order.createdAt).toLocaleString("uk-UA", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   const qty = order.items.reduce((n, it) => n + it.quantity, 0);
+  const [history, setHistory] = useState(false);
   return (
-    <div draggable onDragStart={onDragStart} onDragEnd={onDragEnd}
+    <div draggable onDragStart={onDragStart} onDragEnd={onDragEnd} className={s.boardCard}
       style={{
         background: "var(--bg-elevated)", border: "1px solid var(--border)", borderLeft: `3px solid ${accent}`,
         borderRadius: 8, padding: "10px 12px", cursor: "grab", userSelect: "none",
@@ -253,18 +335,18 @@ function BoardCard({ order, accent, onDragStart, onDragEnd, onPrev, onNext, next
           )}
         </div>
       </details>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 2 }}>
-        <span className={s.hint} style={{ fontSize: 10 }}>{time}</span>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 2, flexWrap: "wrap" }}>
+        <span className={s.hint} style={{ fontSize: 10, display: "inline-flex", alignItems: "center", gap: 6 }}>{time}
+          <button type="button" className={s.historyBtn} aria-expanded={history} aria-label="Історія змін замовлення" title="Історія змін" onClick={() => setHistory((v) => !v)}>і</button>
+        </span>
         <div style={{ display: "flex", gap: 6 }}>
-          <button type="button" className={s.boardMoveBtn} disabled={!onPrev} onClick={onPrev} aria-label={prevLabel ?? "Назад за статусом"}>
-            ‹{prevLabel && <span className={s.boardMoveLabel}>{prevLabel}</span>}
-          </button>
           <button type="button" className={`${s.boardMoveBtn} ${s.boardMoveBtnNext}`} disabled={!onNext} onClick={onNext}
             aria-label={nextLabel ? `Перемістити: ${nextLabel}` : "Далі за статусом"}>
             {nextLabel && <span className={s.boardMoveLabel}>{nextLabel}</span>}›
           </button>
         </div>
       </div>
+      {history && <OrderHistory order={order} />}
     </div>
   );
 }

@@ -7,6 +7,19 @@ export type OrderStatus = "new" | "confirmed" | "ready" | "done" | "canceled";
 /** Робочий потік (без «скасовано»): у цьому порядку замовлення рухається дошкою. */
 export const ORDER_FLOW: OrderStatus[] = ["new", "confirmed", "ready", "done"];
 
+/**
+ * Життєвий цикл іде лише вперед (рішення власника, 2026-12-20): нове → в процесі → готово → видано.
+ * Назад статус не повертається; скасувати можна, доки не видано; видане й скасоване — остаточні.
+ */
+export function canMoveStatus(from: OrderStatus, to: OrderStatus): boolean {
+  if (from === "done" || from === "canceled") return false;
+  if (to === "canceled") return true;
+  return ORDER_FLOW.indexOf(to) > ORDER_FLOW.indexOf(from);
+}
+
+/** «Буде готове через…» — швидкі варіанти в хвилинах (дошка й кнопки в Telegram). */
+export const READY_PRESETS_MIN = [30, 45, 60, 90];
+
 /** Підписи для персоналу. */
 export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
   new: "Нове", confirmed: "В процесі", ready: "Готово", done: "Видано", canceled: "Скасовано",

@@ -3,8 +3,9 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { esc } from "@/lib/telegram";
 import { sendToClient, supportChatId, tg } from "@/lib/telegramBot.server";
 import { notifyCustomerOrder, orderEventHtml } from "@/lib/orderNotify.server";
-import { parseOrderButton } from "@/lib/orderButtons.server";
-import { ORDER_STATUS_LABEL, UUID_RE, isActiveOrder, isOrderStatus } from "@/lib/orderStatus";
+import { orderKeyboard, orderTimeKeyboard, parseOrderButton, setOrderKeyboard } from "@/lib/orderButtons.server";
+import { kyivNow } from "@/lib/kyivTime";
+import { ORDER_STATUS_LABEL, UUID_RE, canMoveStatus, hhmm, isActiveOrder, isOrderStatus, type OrderStatus } from "@/lib/orderStatus";
 import { fetchContacts } from "@/features/contacts.server";
 import { sitePhones } from "@/lib/contacts";
 import { BOT_CLIENT_COLS, forwardToTopic, renameTopic, sendToClientLogged, type BotClient } from "@/lib/telegramSupport.server";
@@ -174,21 +175,62 @@ async function onSupportGroup(msg: TgMessage) {
   }
 }
 
-/** Кнопка статусу під замовленням у робочому чаті: міняємо статус, клієнту йде сповіщення, у чат нічого не пишемо. */
+/** Хто натиснув кнопку — для журналу замовлення (тригер orders_log_events): «tg|@нік (Імʼя)|мітка часу». */
+function tgActor(u: TgUser): string {
+  const name = fullName(u);
+  const who = u.username ? `@${u.username}${name ? ` (${name})` : ""}` : `${name ?? "без імені"} · id ${u.id}`;
+  return `tg|${who.replace(/\|/g, " ").slice(0, 80)}|${Date.now()}`;
+}
+
+/** Кнопки під замовленням у робочому чаті: статус (лише вперед) і час готовності. Клієнту йде сповіщення, у чат нічого не пишемо. */
 async function onOrderButton(q: TgCallback) {
   const answer = (text: string, alert = false) => tg("answerCallbackQuery", { callback_query_id: q.id, text, show_alert: alert });
-  const btn = parseOrderButton(q.data);
+  const b = parseOrderButton(q.data);
   // кнопки діють лише в робочому чаті замовлень: переслане кудись повідомлення статус не змінить
   const staffChat = process.env.TELEGRAM_CHAT_ID;
-  if (!btn || !staffChat || String(q.message?.chat.id) !== String(staffChat)) { await answer("Кнопка тут не працює"); return; }
+  if (!b || !staffChat || String(q.message?.chat.id) !== String(staffChat)) { await answer("Кнопка тут не працює"); return; }
   const admin = createAdminClient();
-  const { data: order } = await admin.from("orders").select("id, status").eq("id", btn.orderId).maybeSingle();
-  if (!order) { await answer("Замовлення не знайдено", true); return; }
-  const label = ORDER_STATUS_LABEL[btn.status];
-  if (order.status === btn.status) { await answer(`Уже «${label}»`); return; }
-  const { error } = await admin.from("orders").update({ status: btn.status }).eq("id", order.id);
-  if (error) { console.error("[telegram] order button:", error.message); await answer("Не вдалося змінити статус — спробуйте в адмінці", true); return; }
-  await answer(`Статус: ${label}`);
-  // сповіщення клієнту + позначка на кнопках (усередині; номер повідомлення беремо з бази, а якщо його там немає — з самої кнопки)
-  await notifyCustomerOrder(order.id, "status", q.message?.message_id);
+  const { data: order } = await admin.from("orders").select("id, status, scheduled_time").eq("id", b.orderId).maybeSingle();
+  if (!order || !isOrderStatus(order.status)) { await answer("Замовлення не знайдено", true); return; }
+  const msgId = q.message?.message_id;
+  const from: OrderStatus = order.status;
+
+  if (b.kind === "back") { await setOrderKeyboard(msgId, orderKeyboard(order.id, from)); await answer(""); return; }
+
+  const to: OrderStatus = b.kind === "time" ? "confirmed" : b.status;
+  if (from === to) { await answer(`Уже «${ORDER_STATUS_LABEL[to]}»`); await setOrderKeyboard(msgId, orderKeyboard(order.id, from)); return; }
+  if (!canMoveStatus(from, to)) {
+    await answer(`Зараз «${ORDER_STATUS_LABEL[from]}» — назад статус не повертається`, true);
+    await setOrderKeyboard(msgId, orderKeyboard(order.id, from)); // клавіатура могла застаріти
+    return;
+  }
+  const clientTime = hhmm(order.scheduled_time);
+  // «В процесі» — спершу питаємо, на котру буде готове
+  if (b.kind === "status" && to === "confirmed") {
+    await setOrderKeyboard(msgId, orderTimeKeyboard(order.id, clientTime));
+    await answer("Коли буде готове?");
+    return;
+  }
+  let readyTime: string | null = null;
+  if (b.kind === "time") {
+    if (b.pick === "client") readyTime = clientTime;
+    else if (b.pick > 0) {
+      const t = Math.min(23 * 60 + 55, Math.ceil((kyivNow().minutes + b.pick) / 5) * 5); // округлюємо до 5 хв
+      readyTime = `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+    }
+  }
+  // .eq("status", from) — якщо статус тим часом змінили на дошці, нічого не перезаписуємо
+  const { data: done, error } = await admin.from("orders")
+    .update({ status: to, ...(readyTime ? { ready_time: readyTime } : {}), last_actor: tgActor(q.from) }) // хто натиснув — у журнал замовлення
+    .eq("id", order.id).eq("status", from).select("id");
+  if (error || !done?.length) {
+    if (error) console.error("[telegram] order button:", error.message);
+    await answer(error ? "Не вдалося змінити статус — спробуйте в адмінці" : "Статус уже змінили — оновлюю кнопки", true);
+    const { data: now } = await admin.from("orders").select("status").eq("id", order.id).maybeSingle();
+    if (now) await setOrderKeyboard(msgId, orderKeyboard(order.id, now.status));
+    return;
+  }
+  await answer(`${ORDER_STATUS_LABEL[to]}${readyTime ? ` · готове о ${readyTime}` : ""}`);
+  // сповіщення клієнту + кнопки під повідомленням (номер повідомлення беремо з бази, а якщо його там немає — з самої кнопки)
+  await notifyCustomerOrder(order.id, "status", msgId);
 }

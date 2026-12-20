@@ -5,19 +5,18 @@
 
 import { THEME_KEY, applyTheme, currentTheme, type Theme } from "./theme";
 
-export const SEASONS = ["newyear", "valentine", "march8", "easter", "sushiday", "independence", "halloween", "blackfriday", "birthday"] as const;
+export const SEASONS = ["newyear", "valentine", "march8", "easter", "sushiday", "independence", "halloween", "birthday"] as const;
 export type Season = (typeof SEASONS)[number];
 
 /** Назви тем — для перемикача перегляду в шапці (бачить лише admin). */
 export const SEASON_LABEL: Record<Season, string> = {
   newyear: "Новий рік",
   valentine: "День закоханих",
-  march8: "8 Березня",
+  march8: "Міжнародний жіночий день",
   easter: "Великдень",
   sushiday: "День суші",
   independence: "День Незалежності",
   halloween: "Геловін",
-  blackfriday: "Чорна пʼятниця",
   birthday: "День народження закладу",
 };
 
@@ -30,15 +29,14 @@ export const SEASON_DATES: Record<Season, string> = {
   sushiday: "18 червня",
   independence: "23–24 серпня",
   halloween: "25–31 жовтня",
-  blackfriday: "тиждень Чорної пʼятниці (пн–нд)",
   birthday: "дату ще не задано — лише перегляд",
 };
 
 /**
  * Сезон за датою (київський час). Функція САМОДОСТАТНЯ — без звернень назовні: її текст вставляється в скрипт у <head>
  * (SEASON_BOOT), тож правило одне і для першого малювання, і для решти коду.
- *   Новий рік 5.12–31.01 · День закоханих 7–14.02 · 8 Березня 1–8.03 · Великдень (православний): 7 днів до і понеділок після ·
- *   День суші 18.06 · День Незалежності 23–24.08 · Геловін 25–31.10 · Чорна пʼятниця: пн–нд її тижня (пʼятниця після 4-го четверга листопада).
+ *   Новий рік 5.12–31.01 · День закоханих 7–14.02 · Міжнародний жіночий день 1–8.03 · Великдень (православний): 7 днів до і понеділок після ·
+ *   День суші 18.06 · День Незалежності 23–24.08 · Геловін 25–31.10.
  *   День народження закладу — дати ще немає (чекаємо від власниці), за датою не вмикається.
  */
 function seasonOn(now: Date): string | null {
@@ -62,10 +60,6 @@ function seasonOn(now: Date): string | null {
   if (md === 618) return "sushiday";
   if (md === 823 || md === 824) return "independence";
   if (md >= 1025 && md <= 1031) return "halloween";
-  if (m === 11) {
-    var bf = 1 + ((4 - new Date(Date.UTC(y, 10, 1)).getUTCDay() + 7) % 7) + 22; // 4-й четвер + 1
-    if (d >= bf - 4 && d <= bf + 2) return "blackfriday";
-  }
   return null;
 }
 

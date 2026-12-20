@@ -5,19 +5,28 @@ import { createPortal } from "react-dom";
 import type { Season } from "@/lib/season";
 
 // Сезонний декор для всіх тем, крім новорічної (та має власний компонент SeasonNewYear зі снігом і заметами).
-// Два полотна, закріплені на екрані й прозорі для кліків:
-//   wire — смуга одразу під шапкою: шнур із підвісками (сердечка, писанки, ліхтарики, прапорці…);
-//   air  — увесь екран: рідкі частинки в повітрі (пелюстки, конфеті, листя…).
-// Кожна тема — запис у THEMES: що висить на шнурі та що літає. Усе намальоване кодом, без картинок.
-// Анімація зупиняється, коли вкладка прихована; prefers-reduced-motion — лише нерухомий шнур, без частинок.
+// Одне полотно на весь екран, прозоре для кліків. У кожної теми СВОЯ композиція, а не спільна гірлянда:
+//   valentine    — червона нитка під шапкою сама вимальовує серце; знизу зрідка спливають серця
+//   march8       — Міжнародний жіночий день: тюльпани виростають із верхніх кутів; пелюстки
+//   easter       — вербові гілки з котиками звисають із кутів, на стрічках — писанки
+//   sushiday     — норен (завіса біля входу до японського закладу) під шапкою, колишеться
+//   independence — вишивка хрестиком: орнамент «вишивається» зліва направо
+//   halloween    — павутина в кутах, павук на нитці, зграя кажанів, туман, очі в темряві
+//   birthday     — залп конфеті, серпантин із кутів, кульки
+// Усе намальоване кодом, без картинок. Анімація зупиняється, коли вкладка прихована;
+// prefers-reduced-motion — один нерухомий кадр без частинок.
 
 type Decor = Exclude<Season, "newyear">;
 type G = CanvasRenderingContext2D;
-interface Sprite { c: HTMLCanvasElement; w: number; h: number }
+
+/** Розміри екрана й місце під шапкою. top — низ закріпленої шапки, band — висота смуги, яку тема резервує під нею. */
+interface Env { W: number; H: number; top: number; band: number; mobile: boolean; r: () => number }
+interface Scene { draw(c: G, t: number, dt: number, still: boolean, e: Env): void }
+type Maker = (e: Env) => Scene;
 
 const TAU = Math.PI * 2;
-const GLOW_PAD = 96; // запас смуги під шнуром — на сяйво й довгі підвіски
-const WIRE_Y = 3;
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const ease = (v: number) => { const x = clamp01(v); return x * x * (3 - 2 * x); };
 
 function mulberry(seed: number) {
   let a = seed >>> 0;
@@ -29,24 +38,6 @@ function mulberry(seed: number) {
   };
 }
 
-/** Спрайт w×h (логічні px) з урахуванням щільності екрана; draw малює в логічних координатах. */
-function make(w: number, h: number, dpr: number, draw: (g: G) => void): Sprite {
-  const c = document.createElement("canvas");
-  c.width = Math.ceil(w * dpr); c.height = Math.ceil(h * dpr);
-  const g = c.getContext("2d")!;
-  g.scale(dpr, dpr);
-  draw(g);
-  return { c, w, h };
-}
-
-const glowSprite = (rgb: string, dpr: number) => make(64, 64, dpr, (g) => {
-  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  gr.addColorStop(0, `rgba(${rgb},0.9)`); gr.addColorStop(0.25, `rgba(${rgb},0.35)`); gr.addColorStop(1, `rgba(${rgb},0)`);
-  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
-});
-
-// ---------- фігури ----------
-
 function heartPath(g: G, cx: number, cy: number, s: number) {
   g.beginPath();
   g.moveTo(cx, cy + s * 0.46);
@@ -55,390 +46,452 @@ function heartPath(g: G, cx: number, cy: number, s: number) {
   g.closePath();
 }
 
-/** Паперове сердечко: мʼякий градієнт і ледь помітний згин посередині. */
-const paperHeart = (dpr: number, a: string, b: string) => make(26, 26, dpr, (g) => {
-  heartPath(g, 13, 13, 22);
-  const gr = g.createLinearGradient(4, 3, 22, 24);
-  gr.addColorStop(0, a); gr.addColorStop(1, b);
-  g.fillStyle = gr; g.fill();
-  g.save(); g.clip();
-  g.fillStyle = "rgba(0,0,0,0.13)"; g.fillRect(13, 0, 13, 26);
-  g.fillStyle = "rgba(255,255,255,0.16)"; g.beginPath(); g.ellipse(8.5, 8.5, 3.6, 2.2, -0.7, 0, TAU); g.fill();
-  g.restore();
-});
+// ---------- День закоханих: червона нитка, що вимальовує серце ----------
 
-/** Пелюстка: крапля з прожилком, світліша до краю. */
-const petal = (dpr: number, inner: string, outer: string, w = 14, h = 18) => make(w + 2, h + 2, dpr, (g) => {
-  const cx = (w + 2) / 2, t = 1, b = h + 1;
-  g.beginPath();
-  g.moveTo(cx, t);
-  g.bezierCurveTo(cx + w * 0.62, t + h * 0.22, cx + w * 0.52, b - h * 0.12, cx, b);
-  g.bezierCurveTo(cx - w * 0.52, b - h * 0.12, cx - w * 0.62, t + h * 0.22, cx, t);
-  const gr = g.createRadialGradient(cx, b - h * 0.2, 1, cx, b - h * 0.4, h * 0.8);
-  gr.addColorStop(0, inner); gr.addColorStop(1, outer);
-  g.fillStyle = gr; g.fill();
-  g.strokeStyle = "rgba(0,0,0,0.12)"; g.lineWidth = 0.6;
-  g.beginPath(); g.moveTo(cx, t + 3); g.quadraticCurveTo(cx + 0.8, (t + b) / 2, cx, b - 2); g.stroke();
-});
-
-const softDot = (dpr: number, rgb: string, size = 12) => make(size, size, dpr, (g) => {
-  const r = size / 2, gr = g.createRadialGradient(r, r, 0, r, r, r);
-  gr.addColorStop(0, `rgba(${rgb},1)`); gr.addColorStop(0.45, `rgba(${rgb},0.55)`); gr.addColorStop(1, `rgba(${rgb},0)`);
-  g.fillStyle = gr; g.fillRect(0, 0, size, size);
-});
-
-/** Гілочка мімози: стебло, пухнасті жовті кульки, два перисті листки. */
-const mimosa = (dpr: number, seed: number) => make(34, 40, dpr, (g) => {
-  const r = mulberry(seed);
-  g.strokeStyle = "#5d6b33"; g.lineWidth = 1.1; g.lineCap = "round";
-  g.beginPath(); g.moveTo(17, 0); g.quadraticCurveTo(15 + r() * 4, 16, 17, 30); g.stroke();
-  for (const side of [-1, 1]) { // листки: вісь і короткі штрихи
-    const ax = 17 + side * 11, ay = 8 + r() * 4;
-    g.strokeStyle = "#6f8040"; g.lineWidth = 0.8;
-    g.beginPath(); g.moveTo(17, 4); g.quadraticCurveTo(17 + side * 6, 4, ax, ay); g.stroke();
-    for (let k = 1; k <= 5; k++) {
-      const x = 17 + (side * 11 * k) / 5.5, y = 4 + ((ay - 4) * k) / 5.5;
-      g.beginPath(); g.moveTo(x, y); g.lineTo(x + side * 1.5, y + 4); g.moveTo(x, y); g.lineTo(x + side * 2.5, y - 2.6); g.stroke();
-    }
-  }
-  const balls = 6 + Math.floor(r() * 3);
-  for (let k = 0; k < balls; k++) {
-    const y = 12 + (k / balls) * 22 + r() * 2, x = 17 + (k % 2 ? 1 : -1) * (2.5 + r() * 5), rad = 3 + r() * 1.5;
-    const gr = g.createRadialGradient(x - 1, y - 1, 0.2, x, y, rad);
-    gr.addColorStop(0, "#fff2a0"); gr.addColorStop(0.6, "#f3c93a"); gr.addColorStop(1, "#c9962033");
-    g.fillStyle = gr; g.beginPath(); g.arc(x, y, rad, 0, TAU); g.fill();
-    g.fillStyle = "rgba(255,236,150,0.75)"; // пушок по краю
-    for (let j = 0; j < 9; j++) { const a = r() * TAU; g.fillRect(x + Math.cos(a) * rad - 0.3, y + Math.sin(a) * rad - 0.3, 0.7, 0.7); }
-  }
-});
-
-function eggPath(g: G, cx: number, top: number, w: number, h: number) {
-  g.beginPath();
-  g.moveTo(cx, top);
-  g.bezierCurveTo(cx + w * 0.42, top, cx + w * 0.56, top + h * 0.56, cx + w * 0.5, top + h * 0.68);
-  g.bezierCurveTo(cx + w * 0.42, top + h * 0.92, cx + w * 0.2, top + h, cx, top + h);
-  g.bezierCurveTo(cx - w * 0.2, top + h, cx - w * 0.42, top + h * 0.92, cx - w * 0.5, top + h * 0.68);
-  g.bezierCurveTo(cx - w * 0.56, top + h * 0.56, cx - w * 0.42, top, cx, top);
-  g.closePath();
-}
-
-/** Писанка: основа, пояси орнаменту (зигзаг, крапки, смуги), блік. Висить на петельці. */
-const pysanka = (dpr: number, base: string, a: string, b: string, kind: number) => make(22, 34, dpr, (g) => {
-  g.strokeStyle = "rgba(210,196,170,0.7)"; g.lineWidth = 0.8;
-  g.beginPath(); g.moveTo(11, 0); g.lineTo(11, 7); g.stroke();
-  eggPath(g, 11, 7, 19, 26);
-  g.fillStyle = base; g.fill();
-  g.save(); g.clip();
-  g.lineWidth = 1.1;
-  const band = (y: number, h: number, col: string) => { g.fillStyle = col; g.fillRect(0, y, 22, h); };
-  const zig = (y: number, col: string, amp: number) => {
-    g.strokeStyle = col; g.beginPath();
-    for (let x = 0; x <= 22; x += 2.75) g.lineTo(x, y + ((x / 2.75) % 2 ? amp : -amp));
-    g.stroke();
+const valentine: Maker = (e0) => {
+  const mk = (init: boolean) => ({ x: Math.random() * e0.W, y: init ? Math.random() * e0.H : e0.H + 30, s: 9 + Math.random() * 15, v: 8 + Math.random() * 12, ph: Math.random() * TAU, a: 0.1 + Math.random() * 0.16 });
+  const hearts = Array.from({ length: e0.mobile ? 5 : 9 }, () => mk(true));
+  return {
+    draw(c, t, dt, still, e) {
+      if (!still) {
+        for (let i = 0; i < hearts.length; i++) {
+          const h = hearts[i];
+          h.y -= h.v * dt; h.x += Math.sin(t * 0.6 + h.ph) * 6 * dt;
+          if (h.y < e.top - 30) hearts[i] = mk(false);
+          const fade = clamp01((h.y - e.top) / 160); // до шапки серце тане
+          c.globalAlpha = h.a * fade;
+          c.fillStyle = "#e85a6e";
+          heartPath(c, h.x, h.y, h.s); c.fill();
+        }
+        c.globalAlpha = 1;
+      }
+      // нитка: йде під шапкою, посередині пірнає й обводить серце одним розчерком
+      const k = (e.mobile ? 13 : 17) / 16, cx = e.W / 2;
+      const lineY = e.top + 9, yc = e.top + e.band * 0.42, tipY = yc + 17 * k;
+      const pts: number[] = [];
+      const wave = (x: number) => (still ? 0 : Math.sin(x * 0.012 + t * 0.7) * 2.2);
+      const dip = (x: number) => { const u = ease(1 - Math.abs(x - cx) / 90); return lineY + wave(x) * (1 - u) + (tipY - lineY) * u; };
+      for (let x = -10; x < cx; x += 6) pts.push(x, dip(x));
+      for (let i = 0; i <= 48; i++) {
+        const th = Math.PI + (i / 48) * TAU, s = Math.sin(th);
+        pts.push(cx + 16 * s * s * s * k, yc - (13 * Math.cos(th) - 5 * Math.cos(2 * th) - 2 * Math.cos(3 * th) - Math.cos(4 * th)) * k);
+      }
+      for (let x = cx + 6; x <= e.W + 10; x += 6) pts.push(x, dip(x));
+      const n = Math.max(2, Math.floor((pts.length / 2) * (still ? 1 : ease(t / 2.8))));
+      c.beginPath(); c.moveTo(pts[0], pts[1]);
+      for (let i = 1; i < n; i++) c.lineTo(pts[i * 2], pts[i * 2 + 1]);
+      c.lineCap = "round"; c.lineJoin = "round";
+      c.shadowColor = "rgba(232,70,96,0.55)"; c.shadowBlur = 7;
+      c.strokeStyle = "#e2475e"; c.lineWidth = 1.5; c.stroke();
+      c.shadowBlur = 0;
+    },
   };
-  const dots = (y: number, col: string) => { g.fillStyle = col; for (let x = 2.5; x < 22; x += 3.4) { g.beginPath(); g.arc(x, y, 0.9, 0, TAU); g.fill(); } };
-  if (kind === 0) { band(17, 6.5, a); zig(20.2, b, 1.6); dots(14.5, b); dots(26, b); }
-  else if (kind === 1) { band(12.5, 2, a); band(25, 2, a); zig(19.8, a, 2.6); dots(19.8, b); }
-  else { band(15.5, 9, a); zig(17.6, base, 1.2); zig(22.4, base, 1.2); dots(20, b); band(11.5, 1, b); band(27.5, 1, b); }
-  const sh = g.createLinearGradient(2, 0, 21, 0); // обʼєм: тінь праворуч
-  sh.addColorStop(0, "rgba(255,255,255,0.10)"); sh.addColorStop(0.45, "rgba(0,0,0,0)"); sh.addColorStop(1, "rgba(0,0,0,0.34)");
-  g.fillStyle = sh; g.fillRect(0, 7, 22, 27);
-  g.fillStyle = "rgba(255,255,255,0.34)"; g.beginPath(); g.ellipse(7.3, 14, 1.7, 3.6, 0.35, 0, TAU); g.fill();
-  g.restore();
-});
-
-/** Паперовий ліхтарик: ребриста бочечка, чорні обідки, китиця; світиться зсередини. */
-const lantern = (dpr: number) => make(24, 40, dpr, (g) => {
-  g.strokeStyle = "rgba(190,170,140,0.7)"; g.lineWidth = 0.8;
-  g.beginPath(); g.moveTo(12, 0); g.lineTo(12, 5); g.stroke();
-  g.beginPath(); g.ellipse(12, 18, 10, 12.5, 0, 0, TAU);
-  const gr = g.createRadialGradient(12, 17, 1, 12, 18, 13);
-  gr.addColorStop(0, "#ffb163"); gr.addColorStop(0.45, "#e2452f"); gr.addColorStop(1, "#8f1d18");
-  g.fillStyle = gr; g.fill();
-  g.save(); g.clip();
-  g.strokeStyle = "rgba(60,8,6,0.42)"; g.lineWidth = 0.7;
-  for (let y = 8; y < 30; y += 2.9) { g.beginPath(); g.ellipse(12, y, 10.4, 1.5, 0, 0, Math.PI); g.stroke(); }
-  g.restore();
-  g.fillStyle = "#17120f";
-  g.fillRect(7, 4.4, 10, 2.6); g.fillRect(7.5, 29.4, 9, 2.4);
-  g.strokeStyle = "#c9a84c"; g.lineWidth = 0.9;
-  g.beginPath(); g.moveTo(12, 31.8); g.lineTo(12, 39); g.moveTo(10.6, 34); g.lineTo(10.4, 39); g.moveTo(13.4, 34); g.lineTo(13.6, 39); g.stroke();
-});
-
-/** Рол (вид зверху): норі, рис із зернятками, начинка. */
-const maki = (dpr: number, fill: string, fill2: string, seed: number) => make(22, 22, dpr, (g) => {
-  const r = mulberry(seed);
-  g.fillStyle = "#12181a"; g.beginPath(); g.arc(11, 11, 10.5, 0, TAU); g.fill();
-  g.strokeStyle = "rgba(120,150,140,0.35)"; g.lineWidth = 0.6; g.beginPath(); g.arc(11, 11, 10.1, 0, TAU); g.stroke();
-  g.fillStyle = "#f4efe4"; g.beginPath(); g.arc(11, 11, 8.6, 0, TAU); g.fill();
-  g.fillStyle = "rgba(170,160,140,0.5)";
-  for (let k = 0; k < 26; k++) { const a = r() * TAU, d = 3.8 + r() * 4.2; g.beginPath(); g.ellipse(11 + Math.cos(a) * d, 11 + Math.sin(a) * d, 0.95, 0.5, r() * 3, 0, TAU); g.fill(); }
-  const gr = g.createRadialGradient(10, 10, 0.5, 11, 11, 4);
-  gr.addColorStop(0, fill2); gr.addColorStop(1, fill);
-  g.fillStyle = gr; g.beginPath(); g.arc(11, 11, 3.7, 0, TAU); g.fill();
-});
-
-/** Трикутний прапорець: тканина зі складкою світла. Кріпиться верхнім краєм до шнура. */
-const flag = (dpr: number, col: string, w = 26, h = 31) => make(w, h, dpr, (g) => {
-  g.beginPath(); g.moveTo(0.5, 0); g.lineTo(w - 0.5, 0); g.lineTo(w / 2, h - 0.5); g.closePath();
-  g.fillStyle = col; g.fill();
-  g.save(); g.clip();
-  const gr = g.createLinearGradient(0, 0, w, 0);
-  gr.addColorStop(0, "rgba(255,255,255,0.14)"); gr.addColorStop(0.5, "rgba(0,0,0,0.0)"); gr.addColorStop(1, "rgba(0,0,0,0.26)");
-  g.fillStyle = gr; g.fillRect(0, 0, w, h);
-  g.fillStyle = "rgba(0,0,0,0.22)"; g.fillRect(0, 0, w, 1.6);
-  g.restore();
-});
-
-/** Гарбуз-ліхтар: часточки, хвостик, вирізане обличчя (світиться окремим сяйвом). */
-const pumpkin = (dpr: number, face: number) => make(30, 34, dpr, (g) => {
-  g.strokeStyle = "rgba(150,140,120,0.6)"; g.lineWidth = 0.8;
-  g.beginPath(); g.moveTo(15, 0); g.lineTo(15, 7); g.stroke();
-  g.fillStyle = "#4f5a2a"; g.beginPath(); g.moveTo(13.6, 10.5); g.quadraticCurveTo(13, 6, 16.4, 5.6); g.lineTo(17, 7.4); g.quadraticCurveTo(15.4, 8, 16.2, 10.5); g.closePath(); g.fill();
-  for (const [dx, rx, col] of [[-7.6, 5.4, "#b6500f"], [7.6, 5.4, "#b6500f"], [-4, 6.2, "#d9661a"], [4, 6.2, "#d9661a"], [0, 6.4, "#ea7d24"]] as const) {
-    g.fillStyle = col; g.beginPath(); g.ellipse(15 + dx, 21, rx, 11, 0, 0, TAU); g.fill();
-  }
-  g.fillStyle = "rgba(255,200,120,0.22)"; g.beginPath(); g.ellipse(11, 15.5, 2.2, 4, 0.4, 0, TAU); g.fill();
-  g.fillStyle = "#ffd76a";
-  const tri = (x: number, y: number, s: number, up = true) => { g.beginPath(); g.moveTo(x - s, y + (up ? s : -s)); g.lineTo(x + s, y + (up ? s : -s)); g.lineTo(x, y - (up ? s : -s)); g.closePath(); g.fill(); };
-  tri(10, 18.5, 2.4); tri(20, 18.5, 2.4);
-  if (face === 0) tri(15, 22.4, 1.3);
-  g.beginPath(); // усмішка-зигзаг
-  g.moveTo(8, 24.4);
-  if (face === 0) { g.lineTo(10.5, 26.2); g.lineTo(12.4, 24.6); g.lineTo(15, 26.6); g.lineTo(17.6, 24.6); g.lineTo(19.5, 26.2); g.lineTo(22, 24.4); g.quadraticCurveTo(15, 31.6, 8, 24.4); }
-  else { g.quadraticCurveTo(15, 27.2, 22, 24.4); g.quadraticCurveTo(15, 31.2, 8, 24.4); }
-  g.fill();
-});
-
-/** Осінній листок: загострений овал із прожилками. */
-const leaf = (dpr: number, a: string, b: string) => make(18, 24, dpr, (g) => {
-  g.beginPath(); g.moveTo(9, 1);
-  g.bezierCurveTo(17.5, 6, 16.5, 16, 9, 21); g.bezierCurveTo(1.5, 16, 0.5, 6, 9, 1);
-  const gr = g.createLinearGradient(2, 2, 16, 20);
-  gr.addColorStop(0, a); gr.addColorStop(1, b);
-  g.fillStyle = gr; g.fill();
-  g.strokeStyle = "rgba(40,18,4,0.5)"; g.lineWidth = 0.7;
-  g.beginPath(); g.moveTo(9, 3); g.lineTo(9, 23.5);
-  for (let y = 7; y < 18; y += 3.6) { g.moveTo(9, y + 2); g.lineTo(13.4, y - 0.6); g.moveTo(9, y + 2); g.lineTo(4.6, y - 0.6); }
-  g.stroke();
-});
-
-/** Кажан: силует із розкритими крилами (змах — стисканням по висоті). */
-const bat = (dpr: number) => make(34, 18, dpr, (g) => {
-  g.fillStyle = "#6c5c86";
-  g.beginPath();
-  g.moveTo(17, 6); g.lineTo(15.4, 2.6); g.lineTo(15, 6.4);
-  g.quadraticCurveTo(9, 1.5, 1, 4.5); g.quadraticCurveTo(5, 6.5, 5.5, 11); g.quadraticCurveTo(8.4, 8.6, 10.5, 12); g.quadraticCurveTo(13, 10, 15, 13.5);
-  g.lineTo(17, 16); g.lineTo(19, 13.5);
-  g.quadraticCurveTo(21, 10, 23.5, 12); g.quadraticCurveTo(25.6, 8.6, 28.5, 11); g.quadraticCurveTo(29, 6.5, 33, 4.5); g.quadraticCurveTo(25, 1.5, 19, 6.4);
-  g.lineTo(18.6, 2.6); g.closePath(); g.fill();
-});
-
-/** Павутина в куті смуги (side: −1 лівий, 1 правий). */
-function cobweb(g: G, x: number, side: number, size: number) {
-  g.save();
-  g.translate(x, 0); g.scale(-side, 1);
-  g.strokeStyle = "rgba(226,222,232,0.26)"; g.lineWidth = 0.8; g.lineCap = "round";
-  const rays = 6, span = Math.PI / 2;
-  for (let k = 0; k <= rays; k++) { const a = (k / rays) * span; g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(a) * size, Math.sin(a) * size); g.stroke(); }
-  for (let ring = 1; ring <= 4; ring++) {
-    const rr = (size * ring) / 4.4;
-    g.beginPath();
-    for (let k = 0; k < rays; k++) {
-      const a0 = (k / rays) * span, a1 = ((k + 1) / rays) * span, am = (a0 + a1) / 2;
-      if (k === 0) g.moveTo(Math.cos(a0) * rr, Math.sin(a0) * rr);
-      g.quadraticCurveTo(Math.cos(am) * rr * 0.86, Math.sin(am) * rr * 0.86, Math.cos(a1) * rr, Math.sin(a1) * rr); // провисає до кута
-    }
-    g.stroke();
-  }
-  g.restore();
-}
-
-/** Цінник: темна бирка із золотим кантом і знаком %. */
-const tag = (dpr: number, tilt: number) => make(24, 40, dpr, (g) => {
-  g.strokeStyle = "rgba(201,168,76,0.75)"; g.lineWidth = 0.8;
-  g.beginPath(); g.moveTo(12, 0); g.lineTo(12, 9); g.stroke();
-  g.translate(12, 9); g.rotate(tilt); g.translate(-12, -9);
-  g.beginPath();
-  g.moveTo(7, 7); g.lineTo(17, 7); g.lineTo(21, 12); g.lineTo(21, 36); g.quadraticCurveTo(21, 38, 19, 38); g.lineTo(5, 38); g.quadraticCurveTo(3, 38, 3, 36); g.lineTo(3, 12); g.closePath();
-  const gr = g.createLinearGradient(3, 7, 21, 38);
-  gr.addColorStop(0, "#23201a"); gr.addColorStop(1, "#0f0e0b");
-  g.fillStyle = gr; g.fill();
-  g.strokeStyle = "#c9a84c"; g.lineWidth = 1; g.stroke();
-  g.fillStyle = "#0a0a0a"; g.beginPath(); g.arc(12, 11.6, 1.7, 0, TAU); g.fill();
-  g.strokeStyle = "rgba(201,168,76,0.8)"; g.lineWidth = 0.7; g.stroke();
-  g.fillStyle = "#e3c878"; g.font = "700 13px Arial, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
-  g.fillText("%", 12, 26);
-});
-
-/** Чотирипроменева іскра. */
-const sparkle = (dpr: number, rgb: string) => make(16, 16, dpr, (g) => {
-  const gr = g.createRadialGradient(8, 8, 0, 8, 8, 8);
-  gr.addColorStop(0, `rgba(${rgb},0.9)`); gr.addColorStop(0.3, `rgba(${rgb},0.25)`); gr.addColorStop(1, `rgba(${rgb},0)`);
-  g.fillStyle = gr; g.fillRect(0, 0, 16, 16);
-  g.fillStyle = `rgba(${rgb},1)`;
-  g.beginPath(); g.moveTo(8, 0.5); g.quadraticCurveTo(8.7, 7.3, 15.5, 8); g.quadraticCurveTo(8.7, 8.7, 8, 15.5); g.quadraticCurveTo(7.3, 8.7, 0.5, 8); g.quadraticCurveTo(7.3, 7.3, 8, 0.5); g.fill();
-});
-
-const confetto = (dpr: number, col: string, round: boolean) => make(8, 10, dpr, (g) => {
-  g.fillStyle = col;
-  if (round) { g.beginPath(); g.arc(4, 5, 3.4, 0, TAU); g.fill(); } else g.fillRect(1, 1, 6, 8);
-  g.fillStyle = "rgba(255,255,255,0.22)"; g.fillRect(1, 1, 6, 2.4);
-});
-
-const balloon = (dpr: number, a: string, b: string) => make(30, 62, dpr, (g) => {
-  g.strokeStyle = "rgba(200,196,206,0.45)"; g.lineWidth = 0.7;
-  g.beginPath(); g.moveTo(15, 38); g.bezierCurveTo(11, 46, 19, 52, 15, 61); g.stroke();
-  g.beginPath(); g.ellipse(15, 18, 13, 16.5, 0, 0, TAU);
-  const gr = g.createRadialGradient(10, 11, 1, 15, 18, 18);
-  gr.addColorStop(0, a); gr.addColorStop(1, b);
-  g.fillStyle = gr; g.fill();
-  g.fillStyle = b; g.beginPath(); g.moveTo(13, 34.4); g.lineTo(17, 34.4); g.lineTo(15.8, 37.6); g.lineTo(14.2, 37.6); g.closePath(); g.fill();
-  g.fillStyle = "rgba(255,255,255,0.34)"; g.beginPath(); g.ellipse(9.4, 10.5, 2.2, 4.4, 0.5, 0, TAU); g.fill();
-});
-
-// ---------- теми ----------
-
-type Motion = "fall" | "rise" | "fly" | "float";
-interface Group {
-  sprites: Sprite[];
-  motion: Motion;
-  /** скільки частинок на мегапіксель екрана і стеля */
-  per: number; max: number;
-  /** масштаб спрайта */
-  size: [number, number];
-  /** швидкість, px/с */
-  speed: [number, number];
-  alpha: [number, number];
-  /** розмах погойдування вбік, px/с */
-  sway?: number;
-  /** обертання, рад/с */
-  spin?: number;
-  /** перевертається в польоті (пелюстки, конфеті) */
-  tumble?: boolean;
-  /** мерехтить (іскри) */
-  twinkle?: boolean;
-  additive?: boolean;
-}
-interface Theme {
-  wire: string;
-  /** крок підвісок, px: [телефон, ПК] */
-  step: [number, number];
-  items: Sprite[];
-  /** розмах гойдання, рад */
-  swing: number;
-  /** прапорці: лежать уздовж шнура впритул, а не висять на нитці */
-  bunting?: boolean;
-  /** сяйво підвіски: колір, центр відносно верху спрайта, радіус, сила мерехтіння 0..1 */
-  glow?: { rgb: string; y: number; r: number; flicker: number };
-  corners?: (g: G, W: number, mobile: boolean) => void;
-  groups: Group[];
-}
-
-const THEMES: Record<Decor, (dpr: number) => Theme> = {
-  // паперові сердечка на шнурі, у повітрі — пелюстки троянд
-  valentine: (dpr) => ({
-    wire: "rgba(214,190,176,0.55)", step: [36, 46], swing: 0.16,
-    items: [paperHeart(dpr, "#d8344f", "#9c1830"), paperHeart(dpr, "#f2a7b4", "#cf6f84"), paperHeart(dpr, "#f3e7dc", "#cdb9a8"), paperHeart(dpr, "#b3213d", "#74101f")],
-    groups: [{
-      sprites: [petal(dpr, "#7d0f22", "#d23a52"), petal(dpr, "#8e1730", "#e0637a"), petal(dpr, "#5f0b1a", "#b32340", 12, 15)],
-      motion: "fall", per: 13, max: 30, size: [0.7, 1.25], speed: [26, 58], alpha: [0.55, 0.95], sway: 26, spin: 0.7, tumble: true,
-    }],
-  }),
-  // гілочки мімози, у повітрі — світлі пелюстки й жовтий пушок
-  march8: (dpr) => ({
-    wire: "rgba(122,138,74,0.7)", step: [44, 58], swing: 0.11,
-    items: [mimosa(dpr, 11), mimosa(dpr, 23), mimosa(dpr, 37), mimosa(dpr, 58)],
-    groups: [
-      { sprites: [petal(dpr, "#f6c9d3", "#fff3f5"), petal(dpr, "#f0b4c4", "#fde6ec", 12, 15)], motion: "fall", per: 9, max: 22, size: [0.65, 1.1], speed: [22, 48], alpha: [0.5, 0.9], sway: 24, spin: 0.6, tumble: true },
-      { sprites: [softDot(dpr, "246,208,70", 10)], motion: "fall", per: 7, max: 16, size: [0.5, 1], speed: [14, 30], alpha: [0.45, 0.85], sway: 16 },
-    ],
-  }),
-  // писанки на шнурі, у повітрі — вербовий пух
-  easter: (dpr) => ({
-    wire: "rgba(210,196,170,0.5)", step: [40, 52], swing: 0.13,
-    items: [
-      pysanka(dpr, "#a3211f", "#f2c84b", "#fff4dc", 0), pysanka(dpr, "#1f4f8f", "#f2c84b", "#fff4dc", 1), pysanka(dpr, "#e0a52c", "#8c1d1a", "#2a2018", 2),
-      pysanka(dpr, "#2f6b3c", "#f2c84b", "#fff4dc", 1), pysanka(dpr, "#f1e6d2", "#a3211f", "#1f4f8f", 0), pysanka(dpr, "#5a2a6e", "#f2c84b", "#fff4dc", 2),
-    ],
-    groups: [{ sprites: [softDot(dpr, "255,252,240", 12)], motion: "rise", per: 8, max: 18, size: [0.45, 1], speed: [8, 20], alpha: [0.3, 0.7], sway: 14 }],
-  }),
-  // паперові ліхтарики з теплим світлом, у повітрі — маленькі роли
-  sushiday: (dpr) => ({
-    wire: "rgba(150,120,96,0.75)", step: [50, 66], swing: 0.09,
-    items: [lantern(dpr)],
-    glow: { rgb: "255,140,70", y: 18, r: 54, flicker: 0.12 },
-    groups: [{
-      sprites: [maki(dpr, "#e8703f", "#ffab7a", 3), maki(dpr, "#5f9b4a", "#a7d58a", 8), maki(dpr, "#b5283c", "#ea6c7c", 15), maki(dpr, "#f1c84a", "#fff0a8", 21)],
-      motion: "fall", per: 5, max: 12, size: [0.6, 1.05], speed: [20, 40], alpha: [0.6, 0.95], sway: 10, spin: 0.5,
-    }],
-  }),
-  // синьо-жовті прапорці, у повітрі — рідкий золотий пил
-  independence: (dpr) => ({
-    wire: "rgba(200,196,206,0.55)", step: [29, 31], swing: 0.07, bunting: true,
-    items: [flag(dpr, "#0f5fc0"), flag(dpr, "#f6cc1f")],
-    groups: [{ sprites: [softDot(dpr, "246,206,74", 10)], motion: "float", per: 6, max: 14, size: [0.4, 0.9], speed: [5, 12], alpha: [0.2, 0.6], sway: 10, additive: true }],
-  }),
-  // гарбузи-ліхтарі з миготливим світлом, павутина в кутах; у повітрі — листя й зрідка кажан
-  halloween: (dpr) => ({
-    wire: "rgba(130,116,100,0.7)", step: [52, 70], swing: 0.1,
-    items: [pumpkin(dpr, 0), pumpkin(dpr, 1)],
-    glow: { rgb: "255,150,40", y: 21, r: 40, flicker: 0.42 },
-    corners: (g, W, mobile) => { const s = mobile ? 46 : 64; cobweb(g, 0, -1, s); cobweb(g, W, 1, s); },
-    groups: [
-      { sprites: [leaf(dpr, "#e07a1f", "#8a3a0c"), leaf(dpr, "#c9981f", "#7a5210"), leaf(dpr, "#a8361a", "#5a1a0c")], motion: "fall", per: 9, max: 22, size: [0.7, 1.2], speed: [30, 62], alpha: [0.55, 0.95], sway: 30, spin: 0.9, tumble: true },
-      { sprites: [bat(dpr)], motion: "fly", per: 1.6, max: 3, size: [0.7, 1.1], speed: [90, 150], alpha: [0.75, 0.95] },
-    ],
-  }),
-  // цінники з відсотком, у повітрі — золоті іскри
-  blackfriday: (dpr) => ({
-    wire: "rgba(201,168,76,0.6)", step: [44, 58], swing: 0.15,
-    items: [tag(dpr, 0), tag(dpr, 0.07), tag(dpr, -0.06)],
-    groups: [{ sprites: [sparkle(dpr, "236,204,120")], motion: "float", per: 9, max: 22, size: [0.45, 1.05], speed: [6, 16], alpha: [0.25, 0.9], sway: 8, twinkle: true, additive: true }],
-  }),
-  // святкові прапорці, у повітрі — конфеті та кілька кульок
-  birthday: (dpr) => ({
-    wire: "rgba(200,196,206,0.55)", step: [29, 31], swing: 0.08, bunting: true,
-    items: [flag(dpr, "#c9a84c"), flag(dpr, "#8e2b3a"), flag(dpr, "#c0bec8"), flag(dpr, "#2f6f73"), flag(dpr, "#ede3cf")],
-    groups: [
-      {
-        sprites: ["#c9a84c", "#c0bec8", "#b8374b", "#3f8f93", "#ede3cf"].flatMap((c, k) => [confetto(dpr, c, k % 2 === 0)]),
-        motion: "fall", per: 20, max: 44, size: [0.7, 1.2], speed: [34, 78], alpha: [0.6, 1], sway: 34, spin: 1.6, tumble: true,
-      },
-      { sprites: [balloon(dpr, "#f0d68a", "#a9832a"), balloon(dpr, "#e7e5ee", "#8d8a99"), balloon(dpr, "#d9566a", "#7c1e2e")], motion: "rise", per: 1.6, max: 3, size: [0.8, 1.1], speed: [22, 36], alpha: [0.85, 0.95], sway: 8 },
-    ],
-  }),
 };
 
-interface Swag { x: number; span: number; sag: number }
-interface Item { x: number; y: number; sp: Sprite; thread: number; ph: number; slope: number }
-interface Part { g: Group; sp: Sprite; x: number; y: number; s: number; v: number; a: number; rot: number; vr: number; ph: number; dir: number }
+// ---------- Міжнародний жіночий день (8 березня): тюльпани в кутах ----------
+// Мімоза й «свято весни» — радянська подача, яка в Україні відходить; тюльпани — те, що дарують зараз.
+// Бузковий серед кольорів — колір Міжнародного жіночого дня.
+
+const TULIPS: [string, string][] = [["#d9587c", "#f08aa4"], ["#8d68c4", "#b497e0"], ["#d8d2c6", "#f6f1e7"], ["#e0664a", "#f39a78"]];
+
+interface Tulip { a: number; L: number; bend: number; col: [string, string]; s: number; ph: number }
+
+/** Букет, покладений у кут: стебла віялом від кута вниз і всередину. */
+function bouquet(r: () => number, n: number, len: number, size: number): Tulip[] {
+  return Array.from({ length: n }, (_, i) => ({
+    a: 0.2 + (i / Math.max(1, n - 1)) * 0.78 + (r() - 0.5) * 0.08, L: len * (0.72 + r() * 0.28), bend: (r() - 0.5) * 0.5,
+    col: TULIPS[i % TULIPS.length], s: size * (0.9 + r() * 0.25), ph: r() * TAU,
+  }));
+}
+
+function drawBouquet(c: G, list: Tulip[], p: number, t: number, still: boolean) {
+  for (const tu of list) {
+    const sway = still ? 0 : Math.sin(t * 0.7 + tu.ph) * 0.018, a = tu.a + sway;
+    const ex = Math.cos(a) * tu.L, ey = Math.sin(a) * tu.L;
+    const mx = ex * 0.5 - Math.sin(a) * tu.L * tu.bend * 0.3, my = ey * 0.5 + Math.cos(a) * tu.L * tu.bend * 0.3;
+    const at = (u: number) => ({ x: 2 * (1 - u) * u * mx + u * u * ex, y: 2 * (1 - u) * u * my + u * u * ey });
+    c.strokeStyle = "#5d8a52"; c.lineCap = "round"; c.lineWidth = Math.max(1.4, tu.s * 0.13);
+    c.beginPath(); c.moveTo(0, 0);
+    for (let u = 0.05; u <= p + 0.001; u += 0.05) { const q = at(u); c.lineTo(q.x, q.y); }
+    c.stroke();
+    const lg = ease((p - 0.35) / 0.3); // лист
+    if (lg > 0) {
+      const q = at(0.42), la = a + (tu.bend > 0 ? -0.55 : 0.55), ll = tu.L * 0.34 * lg;
+      c.save(); c.translate(q.x, q.y); c.rotate(la);
+      c.fillStyle = "#4f7a47"; c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(ll * 0.5, -tu.s * 0.32, ll, 0); c.quadraticCurveTo(ll * 0.5, tu.s * 0.2, 0, 0); c.fill();
+      c.restore();
+    }
+    const bg = ease((p - 0.72) / 0.28); // бутон розкривається останнім
+    if (bg > 0) {
+      const q = at(Math.min(1, p)), q0 = at(Math.min(1, p) - 0.06), s = tu.s * bg;
+      c.save(); c.translate(q.x, q.y); c.rotate(Math.atan2(q.y - q0.y, q.x - q0.x) + Math.PI / 2);
+      c.fillStyle = tu.col[0];
+      for (const sd of [-1, 1]) { c.beginPath(); c.ellipse(sd * s * 0.24, -s * 0.46, s * 0.3, s * 0.58, sd * 0.28, 0, TAU); c.fill(); }
+      c.fillStyle = tu.col[1];
+      c.beginPath(); c.moveTo(0, s * 0.14); c.bezierCurveTo(-s * 0.46, s * 0.04, -s * 0.4, -s * 0.76, 0, -s * 1.02); c.bezierCurveTo(s * 0.4, -s * 0.76, s * 0.46, s * 0.04, 0, s * 0.14); c.fill();
+      c.fillStyle = "rgba(255,255,255,0.22)"; c.beginPath(); c.ellipse(-s * 0.1, -s * 0.5, s * 0.07, s * 0.3, 0.1, 0, TAU); c.fill();
+      c.restore();
+    }
+  }
+}
+
+const march8: Maker = (e0) => {
+  const m = e0.mobile;
+  // справа букет менший: там поле пошуку
+  const L = bouquet(e0.r, m ? 3 : 4, m ? 96 : 200, m ? 13 : 20), R = bouquet(e0.r, 2, m ? 70 : 120, m ? 11 : 16);
+  const mk = (init: boolean) => ({ x: Math.random() * e0.W, y: init ? Math.random() * e0.H : -20, v: 16 + Math.random() * 16, s: 5 + Math.random() * 5, ph: Math.random() * TAU, vr: (Math.random() - 0.5) * 1.6, a: 0.4 + Math.random() * 0.35, col: TULIPS[Math.floor(Math.random() * 3)][1] });
+  const petals = Array.from({ length: m ? 5 : 9 }, () => mk(true));
+  return {
+    draw(c, t, dt, still, e) {
+      if (!still) {
+        for (let i = 0; i < petals.length; i++) {
+          const p = petals[i];
+          p.y += p.v * dt; p.x += (Math.sin(t * 0.8 + p.ph) * 14 + 5) * dt; p.ph += p.vr * dt;
+          if (p.y > e.H + 20) petals[i] = mk(false);
+          c.save(); c.translate(p.x, p.y); c.rotate(p.ph); c.scale(1, 0.25 + 0.75 * Math.abs(Math.cos(t * 1.4 + p.ph)));
+          c.globalAlpha = p.a; c.fillStyle = p.col;
+          c.beginPath(); c.ellipse(0, 0, p.s, p.s * 0.62, 0, 0, TAU); c.fill();
+          c.restore();
+        }
+        c.globalAlpha = 1;
+      }
+      c.save(); c.translate(-6, e.top - 4); drawBouquet(c, L, still ? 1 : ease(t / 2.4), t, still); c.restore();
+      c.save(); c.translate(e.W + 6, e.top - 4); c.scale(-1, 1); drawBouquet(c, R, still ? 1 : ease((t - 0.5) / 2.4), t + 2, still); c.restore();
+    },
+  };
+};
+
+// ---------- Великдень: верба й писанки на стрічках ----------
+
+const EGGS: [string, string, string][] = [["#c8452f", "#f3e3c2", "#2b2a28"], ["#d9a02b", "#7a2a1c", "#f6efe0"], ["#2f6f73", "#f1d27a", "#f6efe0"], ["#7b3f8a", "#f3e3c2", "#e3a93a"]];
+
+function pysanka(c: G, x: number, y: number, s: number, col: [string, string, string]) {
+  c.save(); c.translate(x, y);
+  c.beginPath(); c.moveTo(0, -s); c.bezierCurveTo(s * 0.78, -s, s * 0.86, s * 0.95, 0, s); c.bezierCurveTo(-s * 0.86, s * 0.95, -s * 0.78, -s, 0, -s); c.closePath();
+  const g = c.createLinearGradient(-s, -s, s, s); g.addColorStop(0, "rgba(255,255,255,0.25)"); g.addColorStop(1, "rgba(0,0,0,0.4)");
+  c.fillStyle = col[0]; c.fill(); c.save(); c.clip();
+  c.fillStyle = col[1]; c.fillRect(-s, -s * 0.16, s * 2, s * 0.42); // пояс
+  c.strokeStyle = col[2]; c.lineWidth = Math.max(0.8, s * 0.09); c.beginPath(); // зиґзаґ на поясі
+  for (let i = -4; i <= 4; i++) c.lineTo((i * s) / 4.5, i % 2 ? s * 0.2 : -s * 0.1);
+  c.stroke();
+  c.fillStyle = col[1];
+  for (let i = -1; i <= 1; i++) { c.beginPath(); c.arc(i * s * 0.34, -s * 0.5, s * 0.08, 0, TAU); c.fill(); c.beginPath(); c.arc(i * s * 0.36, s * 0.56, s * 0.08, 0, TAU); c.fill(); }
+  c.fillStyle = g; c.fillRect(-s, -s, s * 2, s * 2); // обʼєм
+  c.restore(); c.restore();
+}
+
+const easter: Maker = (e0) => {
+  const r = e0.r, m = e0.mobile;
+  const mkSide = (dir: 1 | -1) => Array.from({ length: m ? 2 : 4 }, (_, i) => ({
+    x0: (dir > 0 ? 0 : e0.W) + dir * (8 + i * (m ? 22 : 38) + r() * 10), dir,
+    // справа гілки коротші й без писанок: там поле пошуку
+    L: ((m ? 62 : 120) + r() * (m ? 26 : 60) - i * (m ? 8 : 14)) * (dir < 0 && !m ? 0.6 : 1), bend: (m ? 5 : 22) + r() * (m ? 8 : 22), ph: r() * TAU,
+    egg: i % 2 === 0 && (m || dir > 0) ? EGGS[Math.floor(r() * EGGS.length)] : null,
+  }));
+  const strands = [...mkSide(1), ...mkSide(-1)];
+  const mk = (init: boolean) => ({ x: Math.random() * e0.W, y: init ? Math.random() * e0.H : e0.H + 10, v: 5 + Math.random() * 9, s: 1 + Math.random() * 1.8, ph: Math.random() * TAU });
+  const motes = Array.from({ length: m ? 8 : 16 }, () => mk(true));
+  return {
+    draw(c, t, dt, still, e) {
+      if (!still) {
+        c.fillStyle = "#fff3c4";
+        for (let i = 0; i < motes.length; i++) {
+          const p = motes[i]; p.y -= p.v * dt; p.x += Math.sin(t * 0.5 + p.ph) * 5 * dt;
+          if (p.y < e.top) motes[i] = mk(false);
+          c.globalAlpha = 0.18 + 0.3 * Math.abs(Math.sin(t * 0.9 + p.ph));
+          c.beginPath(); c.arc(p.x, p.y, p.s, 0, TAU); c.fill();
+        }
+        c.globalAlpha = 1;
+      }
+      const wind = still ? 0 : Math.sin(t * 0.55) * 0.6 + Math.sin(t * 0.21 + 1) * 0.4;
+      for (const s of strands) {
+        const at = (u: number) => {
+          const sw = still ? 0 : (wind * 12 + Math.sin(t * 1.3 + s.ph) * 4) * u * u;
+          return { x: s.x0 + s.dir * s.bend * Math.sin(u * 1.35) + sw, y: e.top - 2 + s.L * u };
+        };
+        c.strokeStyle = "#8a6a45"; c.lineCap = "round"; c.lineWidth = 1.5;
+        c.beginPath(); c.moveTo(s.x0, e.top - 2);
+        for (let u = 0.05; u <= 1.001; u += 0.05) { const p = at(u); c.lineTo(p.x, p.y); }
+        c.stroke();
+        const n = Math.floor(s.L / 15);
+        for (let i = 1; i <= n; i++) { // котики
+          const u = i / (n + 0.4), p = at(u), q = at(u + 0.02), ang = Math.atan2(q.y - p.y, q.x - p.x), side = i % 2 ? 1 : -1;
+          c.save(); c.translate(p.x, p.y); c.rotate(ang + side * 0.5);
+          c.fillStyle = "rgba(240,236,224,0.22)"; c.beginPath(); c.ellipse(5, side * 2, 7, 4.2, 0, 0, TAU); c.fill();
+          c.fillStyle = "#e6e1d3"; c.beginPath(); c.ellipse(5, side * 2, 4.6, 2.6, 0, 0, TAU); c.fill();
+          c.fillStyle = "#fbf8ef"; c.beginPath(); c.ellipse(4.4, side * 1.5, 2.2, 1.1, 0, 0, TAU); c.fill();
+          c.restore();
+        }
+        if (s.egg) { // писанка на стрічці
+          const p = at(0.62), es = m ? 7 : 11, drop = m ? 10 : 24, sw = still ? 0 : Math.sin(t * 1.1 + s.ph) * 3;
+          c.strokeStyle = "rgba(226,90,70,0.9)"; c.lineWidth = 1;
+          c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x + sw, p.y + drop); c.stroke();
+          pysanka(c, p.x + sw, p.y + drop + es, es, s.egg);
+        }
+      }
+    },
+  };
+};
+
+// ---------- День суші: норен ----------
+
+const sushiday: Maker = (e0) => {
+  const pw = e0.mobile ? 62 : 104, n = Math.ceil(e0.W / pw), w = e0.W / n;
+  return {
+    draw(c, t, _dt, still, e) {
+      const yt = e.top + 4, yb = e.top + e.band - 3, h = yb - yt;
+      for (let i = 0; i < n; i++) {
+        const sw = still ? 0 : Math.sin(t * 0.9 - i * 0.55) * 2.6 + Math.sin(t * 0.33 + i * 1.7) * 1.8; // хвиля вітру йде вздовж завіси
+        const x0 = i * w + 1, x1 = (i + 1) * w - 1, lift = Math.abs(sw) * 0.5;
+        const g = c.createLinearGradient(0, yt, 0, yb); g.addColorStop(0, "#22407a"); g.addColorStop(1, "#16294f");
+        c.fillStyle = g;
+        c.beginPath(); c.moveTo(x0, yt); c.lineTo(x1, yt);
+        c.quadraticCurveTo(x1 + sw * 0.4, yt + h * 0.5, x1 + sw, yb - lift);
+        c.quadraticCurveTo((x0 + x1) / 2 + sw, yb - lift + 2.5, x0 + sw, yb - lift);
+        c.quadraticCurveTo(x0 + sw * 0.4, yt + h * 0.5, x0, yt);
+        c.fill();
+        // складка-тінь і герб: кільце з серединкою — зріз ролу
+        c.fillStyle = "rgba(0,0,0,0.16)"; c.fillRect(x1 - 5 + sw * 0.5, yt, 4, h - lift - 2);
+        const mx = (x0 + x1) / 2 + sw * 0.55, my = yt + h * 0.52, mr = h * (e.mobile ? 0.24 : 0.27);
+        c.strokeStyle = "rgba(244,240,230,0.92)"; c.fillStyle = "rgba(244,240,230,0.92)";
+        if (i % 2 === 0) {
+          c.lineWidth = Math.max(1.6, mr * 0.3); c.beginPath(); c.arc(mx, my, mr, 0, TAU); c.stroke();
+          c.beginPath(); c.arc(mx, my, mr * 0.36, 0, TAU); c.fill();
+        } else { // хвилі сейґайха
+          c.lineWidth = 1.1;
+          for (let q = -1; q <= 1; q++) for (const rr of [mr * 0.95, mr * 0.55]) { c.beginPath(); c.arc(mx + q * mr * 1.1, yb - lift - 3, rr, Math.PI, TAU); c.stroke(); }
+        }
+      }
+      // бамбукова жердина
+      c.strokeStyle = "#b99b63"; c.lineWidth = 3; c.lineCap = "butt";
+      c.beginPath(); c.moveTo(0, yt); c.lineTo(e.W, yt); c.stroke();
+      c.strokeStyle = "rgba(70,52,24,0.7)"; c.lineWidth = 1;
+      for (let x = 40; x < e.W; x += 132) { c.beginPath(); c.moveTo(x, yt - 1.5); c.lineTo(x, yt + 1.5); c.stroke(); }
+    },
+  };
+};
+
+// ---------- День Незалежності: вишивка хрестиком ----------
+
+const BLUE = "#4f93ea", YELLOW = "#f5c531";
+
+/** Колір клітинки орнаменту (ромби з хрестиками між ними, зверху й знизу — облямівка); null — порожньо. */
+function stitch(i: number, j: number): string | null {
+  if (j === 0 || j === 10) return BLUE;
+  if (j === 1 || j === 9) return i % 2 === 0 ? YELLOW : null;
+  const x = (i % 12) - 5, y = j - 5, d = Math.abs(x) + Math.abs(y);
+  if (x === 6) return Math.abs(y) <= 1 ? YELLOW : null;
+  if (y === 0 && Math.abs(x) === 5) return YELLOW;
+  if (d === 3) return BLUE;
+  if (d === 1) return YELLOW;
+  if (d === 0) return BLUE;
+  return null;
+}
+
+const independence: Maker = (e0) => {
+  const cell = e0.mobile ? 3 : 4, rows = 11, dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const strip = document.createElement("canvas");
+  strip.width = Math.ceil(e0.W * dpr); strip.height = rows * cell * dpr;
+  const g = strip.getContext("2d")!;
+  g.scale(dpr, dpr); g.lineCap = "round"; g.lineWidth = cell * 0.32;
+  const cols = Math.ceil(e0.W / cell), shift = Math.floor((cols % 12) / 2); // орнамент симетричний відносно середини
+  for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+    const col = stitch(i + 12 - shift, j); if (!col) continue;
+    const x = i * cell, y = j * cell, p = cell * 0.2;
+    g.strokeStyle = col;
+    g.beginPath(); g.moveTo(x + p, y + p); g.lineTo(x + cell - p, y + cell - p); g.moveTo(x + cell - p, y + p); g.lineTo(x + p, y + cell - p); g.stroke();
+  }
+  const sh = rows * cell;
+  return {
+    draw(c, t, _dt, still, e) {
+      const y = e.top + Math.max(3, (e.band - sh) / 2), p = still ? 1 : ease(t / 3.4), edge = e.W * p;
+      if (edge >= 1) c.drawImage(strip, 0, 0, edge * dpr, strip.height, 0, y, edge, sh);
+      if (still) return;
+      if (p < 1) { // голка: блік на краю вишитого
+        c.fillStyle = "rgba(255,255,255,0.9)"; c.beginPath(); c.arc(edge, y + sh / 2 + Math.sin(t * 24) * sh * 0.4, 1.6, 0, TAU); c.fill();
+      } else { // зрідка ниткою пробігає відблиск
+        const u = ((t - 3.4) % 9) / 1.6;
+        if (u < 1) {
+          const x = Math.max(0, Math.min(e.W - 90, -90 + (e.W + 180) * u));
+          c.save(); c.globalCompositeOperation = "lighter"; c.globalAlpha = 0.5 * Math.sin(u * Math.PI);
+          c.drawImage(strip, x * dpr, 0, 90 * dpr, strip.height, x, y, 90, sh);
+          c.restore();
+        }
+      }
+    },
+  };
+};
+
+// ---------- Геловін: павутина, павук, кажани, туман, очі ----------
+
+function web(c: G, x: number, y: number, L: number, dir: 1 | -1) {
+  const N = 6, a = (k: number) => (k / (N - 1)) * (Math.PI / 2);
+  c.strokeStyle = "rgba(205,205,222,0.34)"; c.lineWidth = 0.8;
+  for (let k = 0; k < N; k++) { c.beginPath(); c.moveTo(x, y); c.lineTo(x + dir * Math.cos(a(k)) * L, y + Math.sin(a(k)) * L); c.stroke(); }
+  for (const f of [0.26, 0.46, 0.66, 0.86]) {
+    c.beginPath();
+    for (let k = 0; k < N; k++) {
+      const px = x + dir * Math.cos(a(k)) * L * f, py = y + Math.sin(a(k)) * L * f;
+      if (!k) { c.moveTo(px, py); continue; }
+      const am = (a(k) + a(k - 1)) / 2; // нитка між спицями провисає до центру
+      c.quadraticCurveTo(x + dir * Math.cos(am) * L * f * 0.84, y + Math.sin(am) * L * f * 0.84, px, py);
+    }
+    c.stroke();
+  }
+}
+
+function bat(c: G, x: number, y: number, s: number, flap: number, dir: number) {
+  c.save(); c.translate(x, y); c.scale(dir * s, s);
+  c.beginPath();
+  for (const f of [1, -1]) {
+    const wy = -4 * flap; // крило: вгору-вниз
+    c.moveTo(0, -1.5);
+    c.quadraticCurveTo(f * 5, -6 + wy, f * 11, -2 + wy);
+    c.quadraticCurveTo(f * 9, 0.5 + wy * 0.5, f * 7.5, 2 + wy * 0.4);
+    c.quadraticCurveTo(f * 6, 0.5 + wy * 0.3, f * 4.5, 2.6);
+    c.quadraticCurveTo(f * 3, 1, f * 1.6, 3);
+    c.lineTo(0, 2.4);
+  }
+  c.fill();
+  c.beginPath(); c.ellipse(0, 0.4, 1.9, 2.8, 0, 0, TAU); c.fill();
+  c.beginPath(); c.moveTo(-1.6, -1.6); c.lineTo(-1.1, -4); c.lineTo(-0.2, -2); c.lineTo(0.2, -2); c.lineTo(1.1, -4); c.lineTo(1.6, -1.6); c.fill();
+  c.restore();
+}
+
+const halloween: Maker = (e0) => {
+  const m = e0.mobile, r = e0.r;
+  const fog = Array.from({ length: m ? 3 : 5 }, (_, i) => ({ x: r() * e0.W, v: (6 + r() * 8) * (i % 2 ? 1 : -1), R: (m ? 150 : 280) + r() * 120, ph: r() * TAU }));
+  const flock = Array.from({ length: m ? 4 : 7 }, () => ({ dx: (r() - 0.5) * 150, dy: (r() - 0.5) * 70, s: 1 + r() * 0.9, ph: r() * TAU }));
+  let eyes = { x: 0, y: 0, at: -99 }, nextEyes = 3;
+  return {
+    draw(c, t, _dt, still, e) {
+      // туман унизу
+      for (const f of fog) {
+        const span = e.W + f.R * 2, x = still ? f.x : (((f.x + f.v * t) % span) + span) % span - f.R;
+        const y = e.H - 10 + Math.sin(t * 0.3 + f.ph) * 14;
+        c.save(); c.translate(x, y); c.scale(1, 0.42);
+        const g = c.createRadialGradient(0, 0, 0, 0, 0, f.R);
+        g.addColorStop(0, "rgba(160,150,185,0.13)"); g.addColorStop(1, "rgba(160,150,185,0)");
+        c.fillStyle = g; c.fillRect(-f.R, -f.R, f.R * 2, f.R * 2); c.restore();
+      }
+      const LR = m ? 76 : 150, LL = m ? 52 : 100;
+      web(c, e.W + 2, e.top - 2, LR, -1); web(c, -2, e.top - 2, LL, 1);
+      // павук: спускається з правої павутини, висить, повертається
+      const cyc = still ? 0.5 : (t % 16) / 16, down = cyc < 0.3 ? ease(cyc / 0.3) : cyc < 0.62 ? 1 : 1 - ease((cyc - 0.62) / 0.3);
+      const ax = e.W - LR * 0.5, ay = e.top + LR * 0.42, sy = ay + 14 + down * Math.min(e.H * 0.34, m ? 190 : 300), sx = ax + (still ? 0 : Math.sin(t * 1.4) * 3 * down);
+      c.strokeStyle = "rgba(205,205,222,0.5)"; c.lineWidth = 0.7; c.beginPath(); c.moveTo(ax, ay); c.lineTo(sx, sy - 5); c.stroke();
+      c.strokeStyle = "#0d0c11"; c.lineWidth = 1.1; c.lineCap = "round";
+      const wig = still ? 0 : Math.sin(t * 9) * 0.8 * (cyc < 0.3 || cyc > 0.62 ? 1 : 0.15);
+      for (let k = 0; k < 4; k++) for (const sd of [1, -1]) {
+        const ky = -3 + k * 2.4, w2 = k % 2 ? wig : -wig;
+        c.beginPath(); c.moveTo(sx, sy + ky * 0.4); c.lineTo(sx + sd * 6, sy + ky - 3 + w2); c.lineTo(sx + sd * 9.5, sy + ky + 3 + w2); c.stroke();
+      }
+      // тонкий світлий контур — щоб павука було видно на темному фоні
+      c.fillStyle = "#0d0c11"; c.strokeStyle = "rgba(205,205,222,0.45)"; c.lineWidth = 0.7;
+      c.beginPath(); c.ellipse(sx, sy + 1.5, 4.2, 5.2, 0, 0, TAU); c.fill(); c.stroke();
+      c.beginPath(); c.arc(sx, sy - 4, 2.6, 0, TAU); c.fill(); c.stroke();
+      c.fillStyle = "#d9362b"; c.beginPath(); c.arc(sx, sy + 2, 1.2, 0, TAU); c.fill();
+      if (still) return;
+      // зграя кажанів пролітає дугою раз на ~13 с
+      const u = (t % 13) / 5.5;
+      if (u < 1) {
+        const dir = Math.floor(t / 13) % 2 ? -1 : 1, bx = dir > 0 ? -160 + (e.W + 320) * u : e.W + 160 - (e.W + 320) * u, by = e.top + e.H * 0.2 - Math.sin(u * Math.PI) * e.H * 0.08;
+        c.fillStyle = "rgba(122,108,150,0.85)";
+        for (const b of flock) bat(c, bx + b.dx * (m ? 0.6 : 1), by + b.dy + Math.sin(t * 2 + b.ph) * 8, b.s * (m ? 0.8 : 1.1), Math.sin(t * 13 + b.ph), dir);
+      }
+      // очі в темряві біля країв
+      if (t > nextEyes) { eyes = { x: (Math.random() < 0.5 ? 0.04 + Math.random() * 0.06 : 0.9 + Math.random() * 0.06) * e.W, y: e.top + (0.3 + Math.random() * 0.5) * (e.H - e.top), at: t }; nextEyes = t + 7 + Math.random() * 6; }
+      const age = t - eyes.at;
+      if (age < 3.6) {
+        const a = ease(age / 0.5) * ease((3.6 - age) / 0.5), blink = age > 1.7 && age < 1.85 ? 0.1 : 1;
+        c.globalAlpha = a; c.fillStyle = "#ffb52e"; c.shadowColor = "rgba(255,160,30,0.9)"; c.shadowBlur = 8;
+        for (const sd of [-1, 1]) { c.beginPath(); c.ellipse(eyes.x + sd * 6, eyes.y, 3.2, 2 * blink, sd * 0.25, 0, TAU); c.fill(); }
+        c.shadowBlur = 0; c.fillStyle = "#1a1208";
+        for (const sd of [-1, 1]) { c.beginPath(); c.ellipse(eyes.x + sd * 6, eyes.y, 0.8, 1.7 * blink, 0, 0, TAU); c.fill(); }
+        c.globalAlpha = 1;
+      }
+    },
+  };
+};
+
+// ---------- День народження закладу: конфеті, серпантин, кульки ----------
+
+const PARTY = ["#e8c15a", "#ef6f6c", "#4fb6ac", "#a58be0", "#f4f1ea"];
+
+const birthday: Maker = (e0) => {
+  const m = e0.mobile, r = e0.r;
+  const conf = Array.from({ length: m ? 56 : 110 }, (_, i) => {
+    const left = i % 2 === 0, ang = (left ? -1.05 : -2.09) + (Math.random() - 0.5) * 0.7, sp = (m ? 620 : 900) * (0.55 + Math.random() * 0.6);
+    return { x: left ? -6 : e0.W + 6, y: e0.H * 0.9, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, rot: Math.random() * TAU, vr: (Math.random() - 0.5) * 12, w: 5 + Math.random() * 5, h: 3 + Math.random() * 3, col: PARTY[i % PARTY.length], ph: Math.random() * TAU };
+  });
+  const ribbons = [1, -1].flatMap((dir) => Array.from({ length: m ? 2 : 3 }, (_, i) => ({ x0: (dir > 0 ? 0 : e0.W) + dir * (14 + i * (m ? 20 : 34)), L: ((m ? 54 : 130) + r() * (m ? 26 : 70)) * (dir < 0 && !m ? 0.6 : 1), A: 5 + r() * 4, k: 0.2 + r() * 0.07, col: PARTY[(i + (dir > 0 ? 0 : 2)) % PARTY.length], ph: r() * TAU })));
+  interface Balloon { x: number; y: number; R: number; v: number; col: string; ph: number }
+  const balloons: Balloon[] = [];
+  let next = 2.2;
+  return {
+    draw(c, t, dt, still, e) {
+      // серпантин: спіральні стрічки з кутів
+      c.lineCap = "round";
+      for (const s of ribbons) {
+        const sw = still ? 0 : Math.sin(t * 0.8 + s.ph) * 5;
+        let px = s.x0, py = e.top - 2;
+        for (let y = 2; y <= s.L; y += 2) {
+          const u = y / s.L, ph = y * s.k + (still ? 0 : t * 0.9) + s.ph;
+          const x = s.x0 + Math.sin(ph) * s.A * (0.5 + u * 0.7) + sw * u * u, yy = e.top - 2 + y;
+          const front = Math.cos(ph) > 0; // виток спіралі: передня частина яскрава, задня — темніша й тонша
+          c.globalAlpha = front ? 0.95 : 0.5; c.lineWidth = front ? 3 : 2; c.strokeStyle = s.col;
+          c.beginPath(); c.moveTo(px, py); c.lineTo(x, yy); c.stroke();
+          px = x; py = yy;
+        }
+      }
+      c.globalAlpha = 1;
+      if (still) return;
+      // кульки: по одній, зрідка
+      if (t > next && balloons.length < (m ? 2 : 3)) {
+        balloons.push({ x: (0.08 + Math.random() * 0.84) * e.W, y: e.H + 40, R: (m ? 13 : 17) + Math.random() * 6, v: 26 + Math.random() * 16, col: PARTY[Math.floor(Math.random() * 4)], ph: Math.random() * TAU });
+        next = t + 4 + Math.random() * 4;
+      }
+      for (let i = balloons.length - 1; i >= 0; i--) {
+        const b = balloons[i]; b.y -= b.v * dt;
+        const x = b.x + Math.sin(t * 0.7 + b.ph) * 14;
+        if (b.y < e.top - 80) { balloons.splice(i, 1); continue; }
+        c.globalAlpha = 0.9 * clamp01((b.y - e.top + 40) / 120);
+        c.strokeStyle = "rgba(230,225,215,0.5)"; c.lineWidth = 0.8; c.beginPath(); c.moveTo(x, b.y + b.R * 1.2);
+        for (let q = 1; q <= 6; q++) c.lineTo(x + Math.sin(t * 2 + q * 1.1 + b.ph) * 3, b.y + b.R * 1.2 + q * 8);
+        c.stroke();
+        c.fillStyle = b.col; c.beginPath(); c.ellipse(x, b.y, b.R * 0.86, b.R * 1.06, 0, 0, TAU); c.fill();
+        c.beginPath(); c.moveTo(x - 3, b.y + b.R * 1.02); c.lineTo(x + 3, b.y + b.R * 1.02); c.lineTo(x, b.y + b.R * 1.25); c.fill();
+        c.fillStyle = "rgba(255,255,255,0.35)"; c.beginPath(); c.ellipse(x - b.R * 0.32, b.y - b.R * 0.4, b.R * 0.16, b.R * 0.3, -0.5, 0, TAU); c.fill();
+      }
+      c.globalAlpha = 1;
+      // залп конфеті з нижніх кутів — один раз, коли тема зʼявилась
+      if (t > 0.25 && t < 7) for (const p of conf) {
+        p.vy += 620 * dt; p.vx *= 1 - 1.3 * dt; p.vy *= 1 - 0.9 * dt;
+        p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+        if (p.y > e.H + 20) continue;
+        c.save(); c.translate(p.x, p.y); c.rotate(p.rot); c.scale(1, Math.cos(t * 7 + p.ph));
+        c.globalAlpha = clamp01((7 - t) / 1.5); c.fillStyle = p.col; c.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        c.restore();
+      }
+      c.globalAlpha = 1;
+    },
+  };
+};
+
+const SCENES: Record<Decor, Maker> = { valentine, march8, easter, sushiday, independence, halloween, birthday };
 
 export default function SeasonDecor({ season }: { season: Decor }) {
-  const airRef = useRef<HTMLCanvasElement>(null);
-  const wireRef = useRef<HTMLCanvasElement>(null);
+  const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    const air = airRef.current, wire = wireRef.current;
-    if (!air || !wire) return;
-    const actx = air.getContext("2d"), wctx = wire.getContext("2d");
-    if (!actx || !wctx) return;
-
+    const cv = ref.current;
+    if (!cv) return;
+    const c = cv.getContext("2d")!;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let W = 0, H = 0, dpr = 1, wireH = 0, seededW = 0, mobile = false;
-    let theme: Theme | null = null;
-    let glow: Sprite | null = null;
-    let swags: Swag[] = [];
-    let items: Item[] = [];
-    let parts: Part[] = [];
-    let raf = 0, last = 0, t = 0;
+    let raf = 0, last = 0, t = 0, frame = 0, dpr = 1, seededW = 0;
+    let env: Env | null = null, scene: Scene | null = null;
 
-    const fit = (c: HTMLCanvasElement, ctx: G, w: number, h: number) => {
-      c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-
-    /** Низ закріпленої шапки (і панелі категорій на телефоні): звідси висить шнур. */
+    /** Низ закріпленої шапки (і панелі категорій на телефоні): звідси починається декор. */
     const underHeader = () => {
       let y = 0;
       document.querySelectorAll<HTMLElement>("header, [data-season-under]").forEach((el) => {
@@ -450,140 +503,37 @@ export default function SeasonDecor({ season }: { season: Decor }) {
       return Math.floor(y);
     };
 
-    const swagAt = (x: number) => swags.find((s) => x >= s.x && x <= s.x + s.span) ?? swags[swags.length - 1];
-    const wireYAt = (x: number) => { const s = swagAt(x); const u = Math.min(1, Math.max(0, (x - s.x) / s.span)); return WIRE_Y + s.sag * 4 * u * (1 - u); };
-    const slopeAt = (x: number) => { const s = swagAt(x); const u = Math.min(1, Math.max(0, (x - s.x) / s.span)); return Math.atan((s.sag * 4 * (1 - 2 * u)) / s.span); };
-
-    const spawn = (g: Group, r: () => number, anywhere: boolean): Part => {
-      const s = g.size[0] + r() * (g.size[1] - g.size[0]);
-      const depth = (s - g.size[0]) / (g.size[1] - g.size[0] || 1); // більша — ближча: швидша й яскравіша
-      const sp = g.sprites[Math.floor(r() * g.sprites.length)];
-      const dir = r() < 0.5 ? -1 : 1;
-      const p: Part = {
-        g, sp, s, dir, x: r() * W, y: r() * H,
-        v: g.speed[0] + (g.speed[1] - g.speed[0]) * (0.35 + 0.65 * depth) * (0.7 + r() * 0.3),
-        a: g.alpha[0] + (g.alpha[1] - g.alpha[0]) * depth,
-        rot: g.spin ? r() * TAU : 0, vr: g.spin ? (r() - 0.5) * 2 * g.spin : 0, ph: r() * TAU,
-      };
-      if (!anywhere) { // нова частинка зʼявляється з-за краю екрана, а не «з нічого»
-        const pad = sp.h * s + 10;
-        if (g.motion === "fall") p.y = -pad;
-        else if (g.motion === "rise") p.y = H + pad;
-        else if (g.motion === "fly") { p.x = dir > 0 ? -pad * 2 : W + pad * 2; p.y = H * (0.12 + r() * 0.5); }
-      } else if (g.motion === "fly") { p.y = H * (0.12 + r() * 0.5); }
-      return p;
-    };
-
     const layout = () => {
-      const w = document.documentElement.clientWidth, h = window.innerHeight;
-      if (!w || !h) return;
-      wire.style.top = `${underHeader()}px`;
-      const sameW = w === seededW;
-      if (sameW && h === H) return; // на телефоні висота «дихає» (ховається рядок адреси) — нічого не перекладаємо
-      W = w; H = h;
-      const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
-      if (!theme || nextDpr !== dpr) { dpr = nextDpr; theme = THEMES[season](dpr); glow = theme.glow ? glowSprite(theme.glow.rgb, dpr) : null; }
-      mobile = W < 700;
-      wireH = wire.clientHeight;
-      fit(air, actx, W, H); fit(wire, wctx, W, wireH);
-      if (sameW) return;
-      seededW = W;
-
-      const r = mulberry(31 + Math.round(W / 40)); // та сама ширина — той самий шнур
-      const n = Math.max(2, Math.round(W / (mobile ? 150 : 190)));
-      const span = (W + 40) / n;
-      swags = Array.from({ length: n }, (_, k) => ({ x: -20 + k * span, span, sag: (mobile ? 6 : 9) + r() * (mobile ? 3 : 5) }));
-      const step = theme.step[mobile ? 0 : 1], k = mobile ? 0.78 : 0.92; // підвіска зі шнуром має вміститися в смугу під шапкою
-      items = [];
-      let i = 0;
-      for (let x = theme.bunting ? -6 : step * 0.5; x < W + (theme.bunting ? 20 : -step * 0.25); x += step, i++) {
-        const base = theme.items[theme.bunting ? i % theme.items.length : Math.floor(r() * theme.items.length)];
-        const sp: Sprite = { c: base.c, w: base.w * k, h: base.h * k };
-        items.push({ x, y: wireYAt(x), sp, thread: theme.bunting ? 0 : 1 + r() * (mobile ? 3 : 5), ph: r() * TAU, slope: slopeAt(x) });
-      }
-
-      const area = (W * H) / 1e6;
-      parts = [];
-      for (const g of theme.groups) {
-        const count = Math.min(g.max, Math.max(g.motion === "fly" || g.per < 3 ? 1 : 4, Math.round(g.per * area * (mobile ? 1.5 : 1))));
-        for (let q = 0; q < count; q++) parts.push(spawn(g, Math.random, true));
-      }
+      const W = document.documentElement.clientWidth, H = window.innerHeight;
+      if (!W || !H) return;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+      const band = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--season-band")) || 0;
+      const next: Env = { W, H, top: underHeader(), band, mobile: W < 700, r: mulberry(31 + Math.round(W / 40)) };
+      // на телефоні висота «дихає» (ховається рядок адреси) — сцену будуємо заново лише коли змінилась ширина
+      if (!scene || W !== seededW) { seededW = W; env = next; scene = SCENES[season](next); t = 0; }
+      else if (env) { env.H = H; env.top = next.top; env.band = band; }
     };
 
-    const drawWire = (still: boolean) => {
-      if (!theme) return;
-      const c = wctx;
-      c.clearRect(0, 0, W, wireH);
-      theme.corners?.(c, W, mobile);
-      c.strokeStyle = theme.wire; c.lineWidth = 1.2; c.lineCap = "round";
-      for (const s of swags) { // парабола провисання
-        c.beginPath(); c.moveTo(s.x, WIRE_Y); c.quadraticCurveTo(s.x + s.span / 2, WIRE_Y + s.sag * 2, s.x + s.span, WIRE_Y); c.stroke();
-      }
-      const gl = theme.glow;
-      if (gl && glow) {
-        c.globalCompositeOperation = "lighter";
-        for (const it of items) {
-          const lvl = still ? 0.8 : 1 - gl.flicker * (0.5 + 0.3 * Math.sin(t * 7.3 + it.ph * 5) + 0.2 * Math.sin(t * 17.1 + it.ph * 9));
-          const r = gl.r * (mobile ? 0.86 : 1) * (0.9 + 0.1 * lvl);
-          c.globalAlpha = 0.62 * lvl;
-          c.drawImage(glow.c, it.x - r, it.y + it.thread + gl.y * (it.sp.h / theme.items[0].h) - r, r * 2, r * 2);
-        }
-        c.globalCompositeOperation = "source-over"; c.globalAlpha = 1;
-      }
-      for (const it of items) {
-        const ang = still ? 0 : theme.swing * (Math.sin(t * 1.15 + it.ph) * 0.7 + Math.sin(t * 2.6 + it.ph * 2.3) * 0.3);
-        c.save();
-        c.translate(it.x, it.y);
-        if (theme.bunting) c.rotate(it.slope * 0.4 + ang * 0.5); else c.rotate(ang); // прапорець тягне донизу власна вага
-        if (it.thread) {
-          c.strokeStyle = theme.wire; c.lineWidth = 0.8;
-          c.beginPath(); c.moveTo(0, 0); c.lineTo(0, it.thread); c.stroke();
-        }
-        c.drawImage(it.sp.c, -it.sp.w / 2, it.thread, it.sp.w, it.sp.h);
-        c.restore();
-      }
-    };
-
-    const drawAir = (dt: number) => {
-      const c = actx;
-      c.clearRect(0, 0, W, H);
-      const wind = Math.sin(t * 0.23) * 10 + Math.sin(t * 0.071 + 1.3) * 8; // повільно міняється для всіх разом
-      for (let i = 0; i < parts.length; i++) {
-        const p = parts[i], g = p.g;
-        const sway = (g.sway ?? 0) * Math.sin(t * 0.9 + p.ph);
-        let sy = 1, alpha = p.a;
-        if (g.motion === "fall") { p.y += p.v * dt; p.x += (sway + wind * 0.8) * dt; }
-        else if (g.motion === "rise") { p.y -= p.v * dt; p.x += (sway + wind * 0.4) * dt; }
-        else if (g.motion === "float") { p.y -= p.v * dt * 0.6; p.x += (sway + wind * 0.25) * dt; }
-        else { p.x += p.dir * p.v * dt; p.y += Math.sin(t * 2.1 + p.ph) * 22 * dt; sy = 0.45 + 0.55 * Math.abs(Math.sin(t * 9 + p.ph)); }
-        p.rot += p.vr * dt;
-        if (g.tumble) sy = Math.cos(t * (1.3 + (p.ph % 1)) + p.ph);
-        if (g.twinkle) alpha *= 0.35 + 0.65 * Math.abs(Math.sin(t * (0.8 + (p.ph % 1.5)) + p.ph));
-        const w = p.sp.w * p.s, h = p.sp.h * p.s, pad = Math.max(w, h) + 12;
-        if (p.y > H + pad || p.y < -pad || p.x > W + pad * 3 || p.x < -pad * 3) { parts[i] = spawn(g, Math.random, false); if (g.motion !== "fly") parts[i].x = Math.random() * W; continue; }
-        c.globalAlpha = alpha;
-        c.globalCompositeOperation = g.additive ? "lighter" : "source-over";
-        c.setTransform(dpr, 0, 0, dpr, p.x * dpr, p.y * dpr);
-        if (p.rot) c.rotate(p.rot);
-        if (g.motion === "fly") c.scale(p.dir, sy); else if (sy !== 1) c.scale(1, Math.abs(sy) < 0.12 ? 0.12 : sy);
-        c.drawImage(p.sp.c, -w / 2, -h / 2, w, h);
-      }
+    const paint = (dt: number, still: boolean) => {
+      if (!env || !scene) return;
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
-      c.globalAlpha = 1; c.globalCompositeOperation = "source-over";
+      c.clearRect(0, 0, env.W, env.H);
+      scene.draw(c, t, dt, still, env);
     };
 
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
       const dt = Math.min(0.05, (now - last) / 1000 || 0); // після паузи вкладки — без стрибка
       last = now; t += dt;
-      drawWire(false);
-      drawAir(dt);
+      if (env && ++frame % 45 === 0) env.top = underHeader(); // шапка могла змінити висоту
+      paint(dt, false);
     };
 
     const start = () => {
       cancelAnimationFrame(raf);
-      if (!W || !H) return;
-      if (reduce.matches) { actx.clearRect(0, 0, W, H); drawWire(true); return; }
+      if (!env) return;
+      if (reduce.matches) { paint(0, true); return; }
       if (document.hidden) return;
       last = performance.now();
       raf = requestAnimationFrame(tick);
@@ -606,11 +556,5 @@ export default function SeasonDecor({ season }: { season: Decor }) {
     };
   }, [season]);
 
-  return createPortal(
-    <>
-      <canvas ref={airRef} className="sny sny-snow" aria-hidden />
-      <canvas ref={wireRef} className="sny sny-wire" aria-hidden />
-    </>,
-    document.body,
-  );
+  return createPortal(<canvas ref={ref} className="sny sny-snow" aria-hidden />, document.body);
 }

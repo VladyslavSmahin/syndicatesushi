@@ -607,6 +607,25 @@ export async function dbSetOrderStatus(id: string, status: OrderStatus) {
   notifyOrder("order-status", id);
 }
 
+/** Запис журналу замовлення: хто, коли й що змінив (пише тригер у базі — і з дошки, і з кнопок Telegram). */
+export interface OrderEvent {
+  at: string; kind: "status" | "ready_time" | "paid"; from: string | null; to: string | null;
+  source: "site" | "telegram" | "system"; actor: string | null;
+}
+export async function dbOrderEvents(orderId: string): Promise<OrderEvent[]> {
+  const { data, error } = await createClient().from("order_events")
+    .select("at, kind, from_value, to_value, source, actor").eq("order_id", orderId).order("at").order("id");
+  if (error) throw error;
+  return (data ?? []).map((e) => ({ at: e.at, kind: e.kind, from: e.from_value, to: e.to_value, source: e.source, actor: e.actor }));
+}
+
+/** Прийняти в роботу: статус «В процесі» і (якщо вказали) час готовності — одним записом, клієнту йде ОДНЕ повідомлення. */
+export async function dbAcceptOrder(id: string, readyTime: string | null) {
+  const { error } = await createClient().from("orders").update({ status: "confirmed", ...(readyTime ? { ready_time: readyTime } : {}) }).eq("id", id);
+  if (error) throw error;
+  notifyOrder("order-status", id);
+}
+
 /** На котру буде готове («18:30») або null — прибрати. Клієнту йде повідомлення з часом. */
 export async function dbSetOrderReadyTime(id: string, time: string | null) {
   const { error } = await createClient().from("orders").update({ ready_time: time }).eq("id", id);

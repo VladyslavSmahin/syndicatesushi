@@ -589,7 +589,20 @@
 .readyChip:hover { border-color: var(--text-secondary); }
 .readyChip[data-on] { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #0A0908); font-weight: 600; }
 .boardMoveLabel { display: none; }
-/* телефон: одна колонка на екран, гортаються зі snap; вкладки статусів зверху */
+/* історія картки: ледь помітна «і» біля часу; список — дрібним рядком «час · що · хто» */
+.historyBtn {
+  width: 16px; height: 16px; padding: 0; border-radius: 50%; border: 1px solid var(--border-light); background: transparent;
+  color: var(--text-secondary); font-family: var(--font-body); font-size: 10px; line-height: 1; font-style: italic; cursor: pointer;
+  opacity: 0.55; display: inline-flex; align-items: center; justify-content: center; position: relative;
+}
+.historyBtn::after { content: ""; position: absolute; inset: -12px; } /* зручна зона натискання на телефоні */
+.historyBtn:hover, .historyBtn[aria-expanded="true"] { opacity: 1; color: var(--text-primary); border-color: var(--text-secondary); }
+.historyList { display: flex; flex-direction: column; gap: 3px; padding-top: 6px; border-top: 1px solid var(--border); font-size: 10.5px; line-height: 1.35; color: var(--text-primary); }
+.historyList > div { display: grid; grid-template-columns: auto 1fr; gap: 8px; }
+.historyList > div > span:first-child { color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.historyList em { font-style: normal; color: var(--text-secondary); overflow-wrap: anywhere; }
+.historyList em::before { content: "· "; }
+/* телефон: дві колонки на екран (поточний статус і наступний), гортаються зі snap; вкладки статусів зверху */
 @media (max-width: 700px) {
   .boardTabs {
     display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
@@ -602,14 +615,17 @@
   }
   .boardTabActive { color: var(--text-primary); border-color: var(--text-secondary); background: var(--bg-elevated); }
   .board {
-    grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 100%;
+    grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: calc((100% - 8px) / 2); gap: 8px;
     scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none;
   }
   .board::-webkit-scrollbar { display: none; }
-  .boardCol { scroll-snap-align: start; scroll-snap-stop: always; }
+  .boardCol { scroll-snap-align: start; min-width: 0; }
+  /* вузька колонка: картка щільніша, довгі слова переносяться */
+  .boardCard { padding: 8px 9px !important; gap: 5px !important; overflow-wrap: anywhere; }
+  .boardCard .readyChip { min-width: 34px; padding: 0 6px; }
   .boardMoveBtn { min-width: 40px; height: 40px; font-size: 16px; }
   .readyChip { min-width: 40px; height: 36px; font-size: 13px; }
-  .boardMoveBtnNext { padding: 0 14px; font-size: 13px; letter-spacing: 0.5px; }
+  .boardMoveBtnNext { padding: 0 10px; font-size: 12px; letter-spacing: 0.3px; }
   .boardMoveLabel { display: inline; }
 }
 
