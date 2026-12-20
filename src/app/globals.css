@@ -91,6 +91,7 @@
   --fab-right: 18px;
   --fab-bottom: 24px;
   --mcat-h: 0px; /* висота фіксованої панелі категорій під шапкою (лише на мобільному) */
+  --season-band: 0px; /* смуга під шапкою для сезонного декору Hero (гірлянда); поза сезоном 0 */
   --head-mb: 32px;      /* відступ під заголовком секції */
   --logo-h: 48px;       /* висота лого у шапці */
 }
@@ -196,7 +197,7 @@ body {
 /* квадратна іконка-кнопка в шапці (пошук) — як кошик/бургер */
 /* пошук угорі Hero: на десктопі — поверх верхнього відступу, справа під шапкою (контент не зсуває) */
 .hero-search {
-  position: absolute; top: calc(var(--header-h) + 16px); left: 0; right: 0; z-index: 20;
+  position: absolute; top: calc(var(--header-h) + 16px + var(--season-band)); left: 0; right: 0; z-index: 20;
   padding: 0 var(--page-pad); pointer-events: none;
 }
 .hero-search-inner { max-width: 1440px; margin: 0 auto; display: flex; justify-content: flex-end; }
@@ -852,12 +853,28 @@ textarea.form-input { resize: vertical; min-height: 120px; font-family: var(--fo
   border-radius: 18px; overflow: hidden; background: #0A0908; border: 1px solid var(--border);
   transform: translateX(calc(var(--o) * var(--step) + var(--dx, 0px))) scale(var(--side-scale));
   opacity: var(--side-op); z-index: 1;
-  transition: transform 0.55s cubic-bezier(.22,.8,.24,1), opacity 0.55s, filter 0.55s;
+  /* плавний розгін і мʼяке гальмування (було 0.55 с із різким стартом) */
+  transition: transform 1.05s cubic-bezier(.5,0,.15,1), opacity 0.9s ease, filter 0.9s ease;
 }
 .hps-slide[data-pos="center"] { --side-scale: 1; --side-op: 1; z-index: 3; box-shadow: 0 18px 50px rgba(0,0,0,0.55); }
 .hps-slide[data-pos="side"] { z-index: 2; cursor: pointer; }
 .hps-slide[data-pos="far"] { opacity: 0; pointer-events: none; }
 .hps-slide img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+/* банер із привʼязаним товаром — клікабельний */
+.hps-slide.buy { cursor: pointer; }
+.hps-slide.buy:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.hps-buy {
+  display: flex; align-items: center; gap: 10px; max-width: 100%; min-height: 44px; padding: 6px 6px 6px 16px;
+  border-radius: 999px; border: 1px solid var(--border-light); background: rgba(255,255,255,0.04);
+  color: var(--text-primary); font-family: var(--font-body); font-size: 13px; cursor: pointer; transition: border-color 0.2s, background 0.2s;
+}
+.hps-buy:hover { border-color: var(--accent); background: rgba(255,255,255,0.07); }
+.hps-buy-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hps-buy-price { flex-shrink: 0; color: var(--text-secondary); white-space: nowrap; }
+.hps-buy-cta {
+  flex-shrink: 0; padding: 7px 14px; border-radius: 999px; background: var(--accent); color: var(--bg-primary, #0D0B09);
+  font-weight: 700; font-size: 12px; letter-spacing: 0.6px; text-transform: uppercase; white-space: nowrap;
+}
 /* ПК: ширший блок, поточний банер по центру, сусідні — менші й напівпрозорі з боків */
 /* телефон: теж видно, що це слайдер — сусідні банери помітно менші й напівпрозорі з боків */
 @media (max-width: 860px) {
@@ -1054,3 +1071,86 @@ html.ft-visible .filter-fab { opacity: 0; pointer-events: none; }
   .dev-ad-toggle { gap: 6px; padding: 4px 8px; font-size: 10px; letter-spacing: 0; }
   .dev-ad-toggle i { padding-right: 6px; letter-spacing: 0.6px; }
 }
+
+/* ===== Стеження за замовленням (/order/<токен>) ===== */
+.ot { display: flex; flex-direction: column; gap: 28px; max-width: 560px; }
+.ot-title { font-family: var(--font-display); font-size: clamp(28px, 7vw, 40px); font-weight: 700; line-height: 1.08; margin: 8px 0 10px; }
+.ot-body { font-size: 15px; color: var(--text-secondary); margin: 0; }
+.ot-time { display: flex; align-items: baseline; gap: 10px; margin: 18px 0 0; font-size: 13px; letter-spacing: 1px; text-transform: uppercase; color: var(--text-secondary); }
+.ot-time b { font-family: var(--font-display); font-size: 34px; letter-spacing: 0; color: var(--accent); line-height: 1; }
+.ot-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.ot-steps li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 12px; line-height: 1.3; text-align: center; color: var(--text-secondary); }
+.ot-steps li i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--border-light); background: var(--bg-primary); position: relative; z-index: 1; }
+/* лінія до наступного кроку */
+.ot-steps li:not(:last-child)::after { content: ""; position: absolute; top: 5.5px; left: 50%; width: 100%; height: 1px; background: var(--border-light); }
+.ot-steps li.done { color: var(--text-primary); }
+.ot-steps li.done i { background: var(--accent); border-color: var(--accent); }
+.ot-steps li.done::after { background: var(--accent); }
+.ot-steps li.now { color: var(--accent); font-weight: 700; }
+.ot-steps li.now i { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent); }
+.ot-tg { padding: 18px 20px; border: 1px solid var(--border-light); background: var(--bg-card); display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+.ot-tg p { margin: 0; font-size: 14px; line-height: 1.6; }
+.ot-items h3 { font-size: 11px; font-weight: 400; letter-spacing: 2px; text-transform: uppercase; color: var(--text-secondary); margin: 0 0 10px; }
+.ot-items ul { list-style: none; margin: 0; padding: 0; }
+.ot-items li { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.ot-items li span:last-child { color: var(--text-secondary); white-space: nowrap; }
+.ot-note { font-size: 12px; color: var(--text-secondary); margin: 14px 0 0; }
+@media (max-width: 380px) { .ot-steps li { font-size: 11px; } }
+@media (prefers-reduced-motion: no-preference) {
+  .ot-steps li.now i { animation: ot-pulse 2.4s ease-in-out infinite; }
+  @keyframes ot-pulse { 50% { box-shadow: 0 0 0 9px color-mix(in srgb, var(--accent) 0%, transparent); } }
+}
+
+/* ===== Плашка «Ваше замовлення» у Hero (гість повернувся після оформлення) ===== */
+.aoc {
+  display: inline-flex; align-items: center; gap: 10px; max-width: 100%; min-height: 44px; margin-bottom: 22px; padding: 8px 16px;
+  border-radius: 999px; border: 1px solid var(--border-light); background: var(--glass, rgba(255,255,255,0.04)); backdrop-filter: blur(10px);
+  color: var(--text-primary); font-size: 13px; text-decoration: none; transition: border-color 0.2s;
+}
+.aoc:hover { border-color: var(--accent); }
+.aoc i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+.aoc-label { color: var(--text-secondary); white-space: nowrap; }
+.aoc b { font-weight: 700; white-space: nowrap; }
+.aoc-time { color: var(--text-secondary); white-space: nowrap; }
+.aoc-go { color: var(--accent); }
+@media (max-width: 360px) { .aoc-label { display: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .aoc i { animation: aoc-blink 2.4s ease-in-out infinite; }
+  @keyframes aoc-blink { 50% { opacity: 0.35; } }
+}
+
+/* ===== Сезон: Новий рік (5 грудня – 31 січня), data-season ставить скрипт у <head> — lib/season ===== */
+:root[data-season="newyear"] { --season-band: 50px; }
+@media (max-width: 900px) { :root[data-season="newyear"] { --season-band: 42px; } }
+/* шари закріплені на екрані: під шапкою сайту (100) і вікнами, над вмістом сторінки */
+.sny { position: fixed; left: 0; width: 100%; pointer-events: none; z-index: 90; }
+/* сніг — на весь екран, іде й після прокрутки вниз */
+.sny-snow { top: 0; height: 100%; }
+/* гірлянда: одразу під шапкою (і панеллю категорій на телефоні), їде разом із нею; + запас на ореол світла */
+.sny-wire { top: calc(var(--header-h) + var(--mcat-h)); height: calc(var(--season-band) + 96px); }
+/* на час зимової теми сайт лише темний — перемикач світлої теми прихований (кнопка перегляду сезону лишається) */
+:root[data-season="newyear"] .theme-btn:not([aria-haspopup]) { display: none !important; }
+/* невидима кнопка поверх намальованого сніговика (місце й розмір ставить SeasonNewYear) */
+.sny-man { position: fixed; left: 0; top: 0; z-index: 91; display: none; padding: 0; border: 0; background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.sny-man:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+/* відблиск ламп на літерах: --lit (градієнти від кожної лампи) пише SeasonNewYear; під ним — сам колір тексту, трохи тьмяніший донизу */
+:root[data-season="newyear"] [data-season-lit] {
+  background-image: var(--lit, none), linear-gradient(180deg, currentColor 30%, color-mix(in srgb, currentColor 80%, #4d463d) 100%);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+}
+
+/* перегляд сезонних тем (лише admin): кнопка-іконка як у перемикача теми + маленьке меню в стилі сайту */
+.season-preview { position: relative; flex-shrink: 0; }
+.season-preview.desktop-only { display: block; }
+.season-menu {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 5; min-width: 210px; padding: 6px 0;
+  background: var(--bg-card); border: 1px solid var(--border-light); box-shadow: 0 16px 36px rgba(0,0,0,0.5);
+}
+.season-menu-note { padding: 6px 14px 8px; font-size: 11px; color: var(--text-secondary); border-bottom: 1px solid var(--border); }
+.season-menu-item {
+  display: block; width: 100%; padding: 10px 14px; text-align: left; white-space: nowrap; cursor: pointer;
+  border: none; background: transparent; color: var(--text-primary); font-family: var(--font-body); font-size: 13px;
+}
+.season-menu-item:hover { background: var(--border); }
+.season-menu-item[aria-checked="true"] { color: var(--accent); }
+.season-menu-item[aria-checked="true"]::after { content: "✓"; float: right; margin-left: 14px; }

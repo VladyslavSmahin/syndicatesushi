@@ -7,6 +7,7 @@ import { DEFAULT_TIKTOK, parseTikTok, type TikTokBlock, type TikTokVideo } from 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { parseDeliverySettings, DEFAULT_DELIVERY, type DeliverySettings } from "@/lib/delivery";
+import { hhmm, type OrderStatus } from "@/lib/orderStatus";
 import { parseContacts, type SiteContacts } from "@/lib/contacts";
 import { parseSeoBlock, type SeoBlock } from "@/lib/seoBlock";
 import { parseHeroBg, DEFAULT_HERO_BG, type HeroBg } from "@/lib/heroBg";
@@ -406,24 +407,28 @@ export async function dbDeletePromo(id: string) {
 }
 
 // ---------- Банери (Hero-слайдер) ----------
-export interface DbBanner { id: string; imagePath: string; isActive: boolean; sortOrder: number; }
+export interface DbBanner { id: string; imagePath: string; isActive: boolean; sortOrder: number; productId: string | null; }
 
 export function useDbBanners() {
   const supabase = useMemo(() => createClient(), []);
   const [banners, setBanners] = useState<DbBanner[]>([]);
   const [loading, setLoading] = useState(true);
+  // false — у БД ще немає колонки banners.product_id (міграцію не застосовано)
+  const [canLinkProduct, setCanLinkProduct] = useState(true);
   const refetch = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from("banners")
-      .select("id, image_path, is_active, sort_order")
-      .order("sort_order");
-    if (error) console.error("banners:", error.message);
-    else setBanners((data ?? []).map((b) => ({ id: b.id, imagePath: b.image_path, isActive: b.is_active, sortOrder: b.sort_order })));
+    type Row = { id: string; image_path: string; is_active: boolean; sort_order: number; product_id?: string | null };
+    // product_id — з міграції 20261220120000; поки її не застосували, читаємо без колонки (список не ламається)
+    let res = await supabase.from("banners").select("id, image_path, is_active, sort_order, product_id").order("sort_order");
+    const hasProduct = !res.error;
+    if (res.error) res = await supabase.from("banners").select("id, image_path, is_active, sort_order").order("sort_order") as typeof res;
+    if (res.error) console.error("banners:", res.error.message);
+    else setBanners(((res.data ?? []) as Row[]).map((b) => ({ id: b.id, imagePath: b.image_path, isActive: b.is_active, sortOrder: b.sort_order, productId: b.product_id ?? null })));
+    setCanLinkProduct(hasProduct);
     setLoading(false);
   }, [supabase]);
   useEffect(() => { refetch(); }, [refetch]);
-  return { banners, loading, refetch };
+  return { banners, loading, refetch, canLinkProduct };
 }
 
 /** Завантажує зображення через API (конвертація у WebP + R2). Повертає публічний URL або помилку. */
@@ -463,6 +468,14 @@ export async function dbDeleteBanner(id: string): Promise<string | undefined> {
 export async function dbSetBannerActive(id: string, value: boolean) {
   const { error } = await createClient().from("banners").update({ is_active: value }).eq("id", id);
   if (!error) touchPublic();
+}
+
+/** Привʼязує товар до банера (null — зняти): клік по банеру на сайті кладе цей товар у кошик. Повертає текст помилки або undefined. */
+export async function dbSetBannerProduct(id: string, productId: string | null): Promise<string | undefined> {
+  const { error } = await createClient().from("banners").update({ product_id: productId }).eq("id", id);
+  if (error) return error.message;
+  touchPublic();
+  return undefined;
 }
 
 /** Перезаписує порядок банерів: sort_order = індекс у переданому масиві id. */
@@ -509,7 +522,7 @@ export async function dbDeletePromoCode(id: string) {
 }
 
 // ---------- Замовлення ----------
-export type OrderStatus = "new" | "confirmed" | "done" | "canceled";
+export type { OrderStatus } from "@/lib/orderStatus";
 export interface DbOrderItem { name: string; price: number; quantity: number; }
 export interface DbOrder {
   id: string; customerName: string; phone: string; deliveryType: "delivery" | "pickup";
@@ -522,6 +535,12 @@ export interface DbOrder {
   userId: string | null;
   /** клієнт просить не дзвонити для підтвердження */
   noCall: boolean;
+  /** на котру буде готове («18:30»), вказує персонал */
+  readyTime: string | null;
+  /** персонал позначив оплаченим */
+  paid: boolean;
+  /** клієнт підписаний на статус у Telegram */
+  telegram: boolean;
 }
 
 /** «на коли» для замовлення: «сьогодні о 18:30», «08.10, по готовності». null — не вказано. */
@@ -538,38 +557,68 @@ export function useDbOrders() {
   const supabase = useMemo(() => createClient(), []);
   const [orders, setOrders] = useState<DbOrder[]>([]);
   const [loading, setLoading] = useState(true);
+  // false — у БД ще немає полів стеження (міграцію 20261220130000 не застосовано)
+  const [hasTracking, setHasTracking] = useState(true);
   const refetch = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from("orders")
-      .select("id, customer_name, phone, delivery_type, address, comment, status, subtotal, discount, delivery_cost, total, created_at, scheduled_date, scheduled_time, user_id, no_call, items:order_items(product_name, price, quantity)")
-      .order("created_at", { ascending: false });
+    const BASE = "id, customer_name, phone, delivery_type, address, comment, status, subtotal, discount, delivery_cost, total, created_at, scheduled_date, scheduled_time, user_id, no_call, items:order_items(product_name, price, quantity)";
+    type Row = {
+      id: string; customer_name: string; phone: string; delivery_type: string; address: string | null; comment: string | null; status: string;
+      subtotal: number; discount: number; delivery_cost: number; total: number; created_at: string;
+      scheduled_date: string | null; scheduled_time: string | null; user_id: string | null; no_call: boolean | null;
+      items: unknown; ready_time?: string | null; paid_at?: string | null; tg_chat_id?: number | null;
+    };
+    // ready_time / paid_at / tg_chat_id — з міграції 20261220130000; поки її немає, дошка працює без них
+    let res = await supabase.from("orders").select(`${BASE}, ready_time, paid_at, tg_chat_id`).order("created_at", { ascending: false });
+    const tracking = !res.error;
+    if (res.error) res = await supabase.from("orders").select(BASE).order("created_at", { ascending: false }) as unknown as typeof res;
+    const { data, error } = res;
+    setHasTracking(tracking);
     if (error) console.error("orders:", error.message);
-    else setOrders((data ?? []).map((o) => ({
+    else setOrders(((data ?? []) as unknown as Row[]).map((o) => ({
       id: o.id, customerName: o.customer_name, phone: o.phone, deliveryType: o.delivery_type as "delivery" | "pickup",
       address: o.address, comment: o.comment, status: o.status as OrderStatus,
       subtotal: Number(o.subtotal), discount: Number(o.discount), deliveryCost: Number(o.delivery_cost), total: Number(o.total),
       createdAt: o.created_at,
       scheduledDate: o.scheduled_date, scheduledTime: o.scheduled_time?.slice(0, 5) ?? null, userId: o.user_id,
       noCall: o.no_call === true,
+      readyTime: hhmm(o.ready_time), paid: !!o.paid_at, telegram: o.tg_chat_id != null,
       items: ((o.items ?? []) as { product_name: string; price: number; quantity: number }[])
         .map((it) => ({ name: it.product_name, price: Number(it.price), quantity: it.quantity })),
     })));
     setLoading(false);
   }, [supabase]);
   useEffect(() => { refetch(); }, [refetch]);
-  return { orders, loading, refetch };
+  return { orders, loading, refetch, hasTracking };
+}
+
+/** Сповіщення клієнту про зміну на дошці (пуш і/або Telegram) — не чекаємо й не ламаємо дошку, якщо не вийшло. */
+function notifyOrder(action: "order-status" | "order-ready-time" | "order-paid", orderId: string) {
+  void fetch("/api/admin/push", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action, orderId }),
+  }).catch(() => {});
 }
 
 export async function dbSetOrderStatus(id: string, status: OrderStatus) {
   const { error } = await createClient().from("orders").update({ status }).eq("id", id);
   if (error) throw error;
-  // клієнту — пуш «прийнято / виконано / скасовано», якщо він увімкнув сповіщення (не чекаємо)
-  void fetch("/api/admin/push", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "order-status", orderId: id }),
-  }).catch(() => {});
+  notifyOrder("order-status", id);
+}
+
+/** На котру буде готове («18:30») або null — прибрати. Клієнту йде повідомлення з часом. */
+export async function dbSetOrderReadyTime(id: string, time: string | null) {
+  const { error } = await createClient().from("orders").update({ ready_time: time }).eq("id", id);
+  if (error) throw error;
+  if (time) notifyOrder("order-ready-time", id);
+}
+
+/** Позначка «Оплачено» (вручну персоналом). Клієнту йде «Оплату отримано». */
+export async function dbSetOrderPaid(id: string, paid: boolean) {
+  const { error } = await createClient().from("orders").update({ paid_at: paid ? new Date().toISOString() : null }).eq("id", id);
+  if (error) throw error;
+  if (paid) notifyOrder("order-paid", id);
 }
 
 // ---------- Клієнти (акаунти на сайті) ----------

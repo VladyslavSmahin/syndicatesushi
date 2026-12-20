@@ -65,11 +65,13 @@ export interface Promo {
   linkedItemId: string;
 }
 
-/** Банер головної сторінки (Hero-слайдер). Просто картинка, без кліку/ціни. */
+/** Банер головної сторінки (Hero-слайдер): картинка; якщо привʼязано товар — клік кладе його в кошик. */
 export interface Banner {
   id: string;
   /** публічний URL зображення (WebP у R2) */
   image: string;
+  /** id товару, який клік по банеру додає в кошик (може бути прихований з меню) */
+  productId?: string;
 }
 
 export interface NavCategory {

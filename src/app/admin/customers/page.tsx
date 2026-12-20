@@ -7,9 +7,10 @@ import {
   type DbCustomer, type OrderStatus, type ClientOrder,
 } from "@/features/admin/db";
 import s from "@/components/admin/admin.module.css";
+import { ORDER_STATUS_LABEL } from "@/lib/orderStatus";
 import { useSort, SortLabel } from "@/components/admin/useSort";
 
-const STATUS_LABEL: Record<OrderStatus, string> = { new: "Нове", confirmed: "Підтверджено", done: "Виконано", canceled: "Скасовано" };
+const STATUS_LABEL = ORDER_STATUS_LABEL;
 const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("uk-UA", { timeZone: "Europe/Kyiv" }) : "—");
 const dateTime = (iso: string) =>
   new Date(iso).toLocaleString("uk-UA", { timeZone: "Europe/Kyiv", day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });

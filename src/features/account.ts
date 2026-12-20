@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { parseProfileBg, type ProfileBg } from "@/lib/profileBg";
 import { signInWithGoogle } from "@/lib/pwa";
+import type { OrderStatus } from "@/lib/orderStatus";
 
 export interface CustomerProfile {
   id: string;
@@ -29,7 +30,7 @@ export interface CustomerProfile {
   bonusPoints: number | null;
 }
 
-export type AccountOrderStatus = "new" | "confirmed" | "done" | "canceled";
+export type AccountOrderStatus = OrderStatus;
 export interface AccountOrder {
   id: string;
   status: AccountOrderStatus;

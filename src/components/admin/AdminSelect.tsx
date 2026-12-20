@@ -17,7 +17,7 @@ const SEARCH_FROM = 8;      // з якої кількості пунктів п�
 // і притискання до вьюпорта, щоб панель ніколи не «їхала» за край екрана.
 export default function AdminSelect({
   value, onChange, options, placeholder = "Оберіть…", searchPlaceholder = "Пошук…",
-  disabled = false, keepOpen = false, resetOnPick = false, buttonLabel,
+  disabled = false, keepOpen = false, resetOnPick = false, buttonLabel, emptyText = "Нічого не знайдено",
 }: {
   value: string | null;
   onChange: (value: string) => void;
@@ -31,6 +31,8 @@ export default function AdminSelect({
   resetOnPick?: boolean;
   /** свій підпис кнопки замість обраного значення */
   buttonLabel?: string;
+  /** що показати, коли пошук нічого не знайшов (підказка, що робити далі) */
+  emptyText?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -196,7 +198,7 @@ export default function AdminSelect({
           )}
           <div ref={listRef} style={{ overflowY: "auto", flex: 1 }}>
             {filtered.length === 0 ? (
-              <div style={{ padding: "10px 12px", fontSize: 13, color: "var(--text-secondary)" }}>Нічого не знайдено</div>
+              <div style={{ padding: "10px 12px", fontSize: 13, lineHeight: 1.45, color: "var(--text-secondary)" }}>{emptyText}</div>
             ) : filtered.map((o, i) => {
               const selected = o.value === value && !resetOnPick;
               const hl = i === active;

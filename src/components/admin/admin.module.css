@@ -569,7 +569,7 @@
 /* ===== Дошка замовлень ===== */
 .boardTabs { display: none; }
 .board {
-  display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 12px;
+  display: grid; grid-template-columns: repeat(5, minmax(220px, 1fr)); gap: 12px;
   align-items: start; overflow-x: auto; padding-bottom: 8px;
 }
 .boardMoveBtn {
@@ -578,6 +578,16 @@
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-family: var(--font-body);
 }
 .boardMoveBtn:disabled { opacity: 0.3; cursor: default; }
+/* «Готове о» в картці: поле часу й маленькі кнопки в один рядок (картка має лишатись компактною) */
+.readyRow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; }
+.readyInput { width: auto !important; padding: 3px 6px !important; font-size: 12px !important; }
+.readyChips { display: inline-flex; align-items: center; gap: 4px; }
+.readyChip {
+  min-width: 30px; height: 26px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border-light); background: transparent;
+  color: var(--text-primary); font-family: var(--font-body); font-size: 11px; line-height: 1; cursor: pointer;
+}
+.readyChip:hover { border-color: var(--text-secondary); }
+.readyChip[data-on] { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #0A0908); font-weight: 600; }
 .boardMoveLabel { display: none; }
 /* телефон: одна колонка на екран, гортаються зі snap; вкладки статусів зверху */
 @media (max-width: 700px) {
@@ -598,6 +608,7 @@
   .board::-webkit-scrollbar { display: none; }
   .boardCol { scroll-snap-align: start; scroll-snap-stop: always; }
   .boardMoveBtn { min-width: 40px; height: 40px; font-size: 16px; }
+  .readyChip { min-width: 40px; height: 36px; font-size: 13px; }
   .boardMoveBtnNext { padding: 0 14px; font-size: 13px; letter-spacing: 0.5px; }
   .boardMoveLabel { display: inline; }
 }

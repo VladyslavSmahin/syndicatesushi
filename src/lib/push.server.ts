@@ -137,7 +137,7 @@ export async function notifyStaffNewOrder(o: {
     await sendToStaff({
       title: `🍣 Нове замовлення · ${o.total} грн`,
       body: [o.delivery === "delivery" ? "Доставка" : "Самовивіз", o.name, o.when || "якнайшвидше", `${o.items} поз.`].join(" · "),
-      url: "/admin/orders/board",
+      url: "/admin",
       tag: o.id ? `order-${o.id}` : undefined,
     });
   } catch (e) {
@@ -173,8 +173,9 @@ export async function notifyStaffRelease() {
 // ---------- Клієнти сайту ----------
 
 const ORDER_STATUS_PUSH: Record<string, { title: string; body: (total: number) => string }> = {
-  confirmed: { title: "✅ Замовлення прийнято", body: (t) => `Готуємо ваше замовлення на ${t} грн 🍣` },
-  done: { title: "🍣 Замовлення виконано", body: () => "Дякуємо, що обрали нас! Смачного." },
+  confirmed: { title: "👨‍🍳 Замовлення прийнято, готуємо", body: (t) => `Взяли в роботу ваше замовлення на ${t} грн 🍣` },
+  ready: { title: "🍣 Замовлення готове", body: () => "Можна забирати — або вже передаємо курʼєру." },
+  done: { title: "🙏 Замовлення видано", body: () => "Дякуємо, що обрали нас! Смачного." },
   canceled: { title: "Замовлення скасовано", body: () => "Якщо це помилка — зателефонуйте нам, усе виправимо." },
 };
 

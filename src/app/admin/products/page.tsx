@@ -547,6 +547,7 @@ export default function ProductsPage() {
                   options={rollOptions.map((r) => ({ value: r.id, label: r.name, hint: `${r.price} грн${r.showInMenu ? "" : " · не в меню"}` }))}
                   placeholder="+ Додати рол у сет"
                   searchPlaceholder="Почніть вводити назву рола…"
+                  emptyText="Такого рола ще немає. Спершу створіть його як окремий товар у категорії «Роли» (якщо він лише для сетів — вимкніть «Показувати в меню»), а потім додайте сюди."
                   resetOnPick
                   keepOpen
                 />

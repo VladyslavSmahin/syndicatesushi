@@ -1,0 +1,56 @@
+import "server-only";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { notifyCustomerOrderStatus } from "@/lib/push.server";
+import { esc } from "@/lib/telegram";
+import { sendToClient } from "@/lib/telegramBot.server";
+import { customerStatusText, hhmm, isActiveOrder, isOrderStatus } from "@/lib/orderStatus";
+import { SITE_URL } from "@/lib/seo";
+
+export type OrderEvent = "status" | "ready-time" | "paid" | "received";
+
+interface OrderRow {
+  id: string; status: string; total: number | string; delivery_type: string;
+  ready_time: string | null; paid_at: string | null; track_token: string | null; tg_chat_id: number | null;
+}
+
+/** Текст для Telegram про подію замовлення; null — про цю подію клієнту не пишемо. */
+export function orderEventHtml(o: OrderRow, event: OrderEvent): string | null {
+  if (!isOrderStatus(o.status)) return null;
+  const ctx = { deliveryType: o.delivery_type === "delivery" ? "delivery" as const : "pickup" as const, readyTime: hhmm(o.ready_time) };
+  const total = Number(o.total);
+  const link = o.track_token ? `\n\n<a href="${SITE_URL}/order/${o.track_token}">Замовлення на сайті</a>` : "";
+  if (event === "paid") {
+    return o.paid_at ? `💳 <b>Оплату отримано</b>\nЗамовлення на ${total} грн оплачено. Дякуємо!${link}` : null;
+  }
+  if (event === "ready-time") {
+    return ctx.readyTime && isActiveOrder(o.status)
+      ? `🕒 <b>Буде готове о ${ctx.readyTime}</b>\nЗамовлення на ${total} грн.${link}` : null;
+  }
+  const t = customerStatusText(o.status, ctx);
+  const icon = { new: "🧾", confirmed: "👨‍🍳", ready: "🍣", done: "🙏", canceled: "✖️" }[o.status];
+  const sum = event === "received" ? `\nСума: ${total} грн.` : "";
+  return `${icon} <b>${esc(t.title)}</b>\n${esc(t.body)}${sum}${link}`;
+}
+
+/**
+ * Подія замовлення → клієнту: пуш (якщо увімкнув у кабінеті; лише зміна статусу) і Telegram (якщо натиснув Start у боті).
+ * Нічого не кидає: сповіщення не мають ламати роботу дошки.
+ */
+export async function notifyCustomerOrder(orderId: string, event: OrderEvent): Promise<{ push: number; telegram: boolean }> {
+  let push = 0;
+  let telegram = false;
+  if (event === "status") push = (await notifyCustomerOrderStatus(orderId)).sent;
+  try {
+    const { data: o, error } = await createAdminClient()
+      .from("orders")
+      .select("id, status, total, delivery_type, ready_time, paid_at, track_token, tg_chat_id")
+      .eq("id", orderId)
+      .maybeSingle();
+    if (error) { console.error("notifyCustomerOrder:", error.message); return { push, telegram }; }
+    const html = o?.tg_chat_id ? orderEventHtml(o as OrderRow, event) : null;
+    if (html) telegram = await sendToClient(o!.tg_chat_id as number, html);
+  } catch (e) {
+    console.error("notifyCustomerOrder failed:", (e as Error).message);
+  }
+  return { push, telegram };
+}

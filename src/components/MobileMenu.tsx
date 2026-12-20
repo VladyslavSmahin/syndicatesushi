@@ -1,6 +1,7 @@
 "use client";
 
 import ThemeToggle from "./ThemeToggle";
+import SeasonPreview from "./SeasonPreview";
 import Link from "next/link";
 import { Icon } from "./icons";
 import { ASSET_ICONS } from "@/data/site";
@@ -52,6 +53,8 @@ export default function MobileMenu({
             <div style={{ fontFamily: "var(--font-display)", fontWeight: 700, letterSpacing: 4, color: "var(--text-primary)" }}>SUSHI</div>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
+          {/* перегляд сезонних тем — лише admin, нічого не зберігає */}
+          <SeasonPreview />
           <ThemeToggle />
           <button
             onClick={onClose}

@@ -94,15 +94,29 @@ function mapProduct(p: ProductRow, setPortion?: Portion): Product {
   };
 }
 
+const PRODUCT_COLS =
+  "id, name, slug, short_desc, full_desc, composition, price, weight, pieces, badge, image_path, sort_order, category:categories(slug, is_active), subcategory:subcategories(slug), items:product_ingredients(grams, ingredient:ingredients(name, kcal, protein, fat, carbs))";
+
+type BannerRow = { id: string; image_path: string; product_id?: string | null };
+
+/** Активні банери. Колонка product_id зʼявилась пізніше (міграція 20261220120000): якщо її ще немає в БД — читаємо без неї, банери не зникають. */
+async function queryBanners(supabase: ReturnType<typeof createPublicClient>): Promise<BannerRow[]> {
+  const withProduct = await supabase.from("banners").select("id, image_path, product_id").eq("is_active", true).order("sort_order");
+  if (!withProduct.error) return (withProduct.data ?? []) as BannerRow[];
+  const plain = await supabase.from("banners").select("id, image_path").eq("is_active", true).order("sort_order");
+  if (plain.error) console.error("banners fetch:", plain.error.message);
+  return (plain.data ?? []) as BannerRow[];
+}
+
 async function queryPublicData(): Promise<PublicData> {
   const supabase = createPublicClient();
 
-  const [catsRes, subsRes, prodsRes, setItemsRes, promosRes, bannersRes, deliveryRes, reviewsRes] = await Promise.all([
+  const [catsRes, subsRes, prodsRes, setItemsRes, promosRes, bannerRows, deliveryRes, reviewsRes] = await Promise.all([
     supabase.from("categories").select("id, name, slug, sort_order, show_in_nav, is_active").order("sort_order"),
     supabase.from("subcategories").select("id, name, slug, sort_order, category:categories(slug)").eq("is_active", true).order("sort_order"),
     supabase
       .from("products")
-      .select("id, name, slug, short_desc, full_desc, composition, price, weight, pieces, badge, image_path, sort_order, category:categories(slug, is_active), subcategory:subcategories(slug), items:product_ingredients(grams, ingredient:ingredients(name, kcal, protein, fat, carbs))")
+      .select(PRODUCT_COLS)
       .is("deleted_at", null)
       .eq("is_available", true)
       .eq("show_in_menu", true) // «не показувати в меню» — роли лише для складу сетів
@@ -111,7 +125,7 @@ async function queryPublicData(): Promise<PublicData> {
       .from("set_items")
       .select("set_id, qty, product:products!product_id(items:product_ingredients(grams, ingredient:ingredients(name, kcal, protein, fat, carbs)))"),
     supabase.from("promos").select("id, label, title, promo_price, old_price, banner_image_path, valid_from, valid_until, daily_from, daily_until, product:products(id)").eq("is_active", true).order("sort_order"),
-    supabase.from("banners").select("id, image_path").eq("is_active", true).order("sort_order"),
+    queryBanners(supabase),
     supabase.from("settings").select("key, value").in("key", ["delivery", "nav_specials", "glossary", "contacts", "seo_block", "hero_bg", "tiktok"]),
     supabase.from("reviews").select("id, author_name, rating, text, created_at").eq("status", "approved").order("created_at", { ascending: false }).limit(24),
   ]);
@@ -121,7 +135,6 @@ async function queryPublicData(): Promise<PublicData> {
   if (prodsRes.error) console.error("products fetch:", prodsRes.error.message);
   if (setItemsRes.error) console.error("set items fetch:", setItemsRes.error.message);
   if (promosRes.error) console.error("promos fetch:", promosRes.error.message);
-  if (bannersRes.error) console.error("banners fetch:", bannersRes.error.message);
   if (reviewsRes.error) console.error("reviews fetch:", reviewsRes.error.message);
 
   const categories: PubCategory[] = (catsRes.data ?? []).map((c) => ({
@@ -161,14 +174,31 @@ async function queryPublicData(): Promise<PublicData> {
   const photoRank = (p: Product) => (p.photo ? 0 : 1);
   const setPortionById = setPortions((setItemsRes.data ?? []) as unknown as SetItemRow[]);
   // товари неактивної категорії приховані на всьому публічному сайті (каталог, хіти, пошук, /menu/[slug])
+  const withRules = (p: Product): Product => {
+    const rules = promoRulesByProduct.get(p.id)?.filter((r) => r.price < p.price);
+    return rules?.length ? { ...p, promoRules: rules } : p;
+  };
   const catalog = ((prodsRes.data ?? []) as unknown as ProductRow[])
     .filter(isPublicProduct)
     .map((p) => mapProduct(p, setPortionById.get(p.id)))
     .sort((a, b) => catRank(a.category) - catRank(b.category) || photoRank(a) - photoRank(b))
-    .map((p) => {
-      const rules = promoRulesByProduct.get(p.id)?.filter((r) => r.price < p.price);
-      return rules?.length ? { ...p, promoRules: rules } : p;
-    });
+    .map(withRules);
+
+  // Товари з банерів, яких немає в меню (приховані «лише для банера»): у каталозі їх не видно,
+  // але клік по банеру має покласти їх у кошик — довантажуємо окремо (доступні, не видалені, категорія активна).
+  const inCatalog = new Set(catalog.map((p) => p.id));
+  const hiddenIds = [...new Set(bannerRows.map((b) => b.product_id).filter((id): id is string => !!id && !inCatalog.has(id)))];
+  let extraProducts: Product[] = [];
+  if (hiddenIds.length) {
+    const { data, error } = await supabase.from("products").select(PRODUCT_COLS)
+      .in("id", hiddenIds).is("deleted_at", null).eq("is_available", true);
+    if (error) console.error("banner products fetch:", error.message);
+    extraProducts = ((data ?? []) as unknown as ProductRow[])
+      .filter(isPublicProduct)
+      .map((p) => mapProduct(p, setPortionById.get(p.id)))
+      .map(withRules);
+  }
+  const orderable = new Set([...inCatalog, ...extraProducts.map((p) => p.id)]);
 
   const promos: Promo[] = (promosRes.data ?? []).map((p) => {
     const prod = p.product as { id: string } | { id: string }[] | null;
@@ -179,8 +209,11 @@ async function queryPublicData(): Promise<PublicData> {
     };
   });
 
-  const banners: Banner[] = ((bannersRes.data ?? []) as { id: string; image_path: string }[])
-    .map((b) => ({ id: b.id, image: b.image_path }));
+  // привʼязку лишаємо лише для товару, який зараз справді можна замовити
+  const banners: Banner[] = bannerRows.map((b) => ({
+    id: b.id, image: b.image_path,
+    ...(b.product_id && orderable.has(b.product_id) ? { productId: b.product_id } : {}),
+  }));
 
   const settingsRows = (deliveryRes.data ?? []) as { key: string; value: unknown }[];
   const delivery = parseDeliverySettings(settingsRows.find((r) => r.key === "delivery")?.value);
@@ -198,7 +231,7 @@ async function queryPublicData(): Promise<PublicData> {
     id: r.id, authorName: r.author_name, rating: r.rating, text: r.text, createdAt: r.created_at,
   }));
 
-  return { catalog, categories, subcategories, promos, banners, delivery, navSpecials, glossary, contacts, seoBlock, heroBg, tiktok, reviews };
+  return { catalog, extraProducts, categories, subcategories, promos, banners, delivery, navSpecials, glossary, contacts, seoBlock, heroBg, tiktok, reviews };
 }
 
 /**

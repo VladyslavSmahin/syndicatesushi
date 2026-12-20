@@ -1,6 +1,7 @@
 "use client";
 
 import HeroPromoSlider from "./HeroPromoSlider";
+import ActiveOrderChip from "./ActiveOrderChip";
 import { TEXTS } from "@/data/site";
 import { useContacts, useHeroBg } from "@/features/publicData";
 import HeroBgLayer from "./HeroBgLayer";
@@ -30,7 +31,8 @@ export default function Hero({
       className="theme-dark"
       style={{
         position: "relative",
-        padding: "var(--hero-pt) var(--page-pad) var(--py)",
+        // --season-band — смуга під шапкою для сезонного декору (гірлянда); поза сезоном 0
+        padding: "calc(var(--hero-pt) + var(--season-band)) var(--page-pad) var(--py)",
         background: "linear-gradient(135deg, #4A2E1A 0%, #2A1A10 35%, #1A130D 65%, #0D0B09 100%)",
         overflow: "hidden",
       }}
@@ -66,9 +68,12 @@ export default function Hero({
       >
         {/* left */}
         <div className="fade-up hero-copy">
-          <div className="eyebrow hero-eyebrow" style={{ marginBottom: 28, fontSize: 15, letterSpacing: 4 }}>{contacts.addressShort}</div>
+          {/* гість повернувся після замовлення — статус одразу нагорі (без замовлення нічого не займає) */}
+          <ActiveOrderChip />
+          <div className="eyebrow hero-eyebrow" data-season-lit style={{ marginBottom: 28, fontSize: 15, letterSpacing: 4 }}>{contacts.addressShort}</div>
           <h1
             className="hero-title"
+            data-season-lit
             style={{
               fontFamily: "var(--font-display)", fontSize: "var(--hero-h1)", fontWeight: 700, lineHeight: 0.92,
               color: "var(--text-primary)", letterSpacing: -1, marginBottom: 18,
@@ -106,7 +111,7 @@ export default function Hero({
 
         {/* right — вертикальний промо-слайдер */}
         <div className="hero-slider">
-          <HeroPromoSlider />
+          <HeroPromoSlider onCartOpen={onCtaOrder} />
         </div>
       </div>
     </section>

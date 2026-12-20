@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  useDbBanners, dbUploadBanner, dbDeleteBanner, dbSetBannerActive, dbReorderBanners,
+  useDbBanners, useDbProducts, dbUploadBanner, dbDeleteBanner, dbSetBannerActive, dbReorderBanners, dbSetBannerProduct,
   type DbBanner,
 } from "@/features/admin/db";
+import AdminSelect from "@/components/admin/AdminSelect";
 import s from "@/components/admin/admin.module.css";
 import { downscaleImage } from "@/lib/clientImage";
 
 const MAX_MB = 8;
+const NO_PRODUCT = "__none__";
 
 // Помилки з API → людські підписи.
 const ERR: Record<string, string> = {
@@ -30,7 +32,21 @@ const arrowBtn: React.CSSProperties = {
 };
 
 export default function BannersPanel() {
-  const { banners, loading, refetch } = useDbBanners();
+  const { banners, loading, refetch, canLinkProduct } = useDbBanners();
+  // товар для кошика: будь-який не видалений (і прихований з меню — напр. сет лише для банера)
+  const { products } = useDbProducts();
+  const productOptions = useMemo(() => [
+    { value: NO_PRODUCT, label: "— без товару (просто картинка) —" },
+    ...products.filter((p) => !p.deletedAt).sort((a, b) => a.name.localeCompare(b.name, "uk"))
+      .map((p) => ({ value: p.id, label: p.name, hint: [`${p.price} грн`, !p.showInMenu && "не в меню", !p.isAvailable && "немає в наявності"].filter(Boolean).join(" · ") })),
+  ], [products]);
+  const linkProduct = async (b: DbBanner, value: string) => {
+    const productId = value === NO_PRODUCT ? null : value;
+    setItems((prev) => prev.map((x) => (x.id === b.id ? { ...x, productId } : x)));
+    const err = await dbSetBannerProduct(b.id, productId);
+    if (err) setError(`Не вдалося привʼязати товар: ${err}`);
+    refetch();
+  };
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -112,6 +128,9 @@ export default function BannersPanel() {
 
 
       {error && <p className={s.hint} style={{ color: "var(--danger, #e35)", margin: "0 0 14px" }}>{error}</p>}
+      {!loading && !canLinkProduct && (
+        <p className={s.hint} style={{ margin: "0 0 14px" }}>Привʼязка товару до банера зʼявиться після оновлення бази даних (міграція banner_product).</p>
+      )}
 
       {loading ? (
         <p className={s.hint} style={{ margin: 0 }}>Завантаження…</p>
@@ -147,6 +166,19 @@ export default function BannersPanel() {
                     background: "rgba(0,0,0,0.55)", color: "#fff", fontSize: 12, letterSpacing: 1, userSelect: "none",
                   }}>⠿ {i + 1}</span>
                 </div>
+                {canLinkProduct && (
+                  <div style={{ padding: "10px 10px 0" }}>
+                    <div className={s.hint} style={{ fontSize: 11, margin: "0 0 6px" }}>Клік по банеру кладе в кошик:</div>
+                    <AdminSelect value={b.productId ?? NO_PRODUCT} onChange={(v) => linkProduct(b, v)} options={productOptions}
+                      searchPlaceholder="Назва товару або сета…" />
+                    {(() => {
+                      const p = b.productId ? products.find((x) => x.id === b.productId) : null;
+                      return p && !p.isAvailable
+                        ? <p className={s.hint} style={{ fontSize: 11, margin: "6px 0 0", color: "var(--gold)" }}>Товару немає в наявності — на сайті банер зараз без кнопки «У кошик».</p>
+                        : null;
+                    })()}
+                  </div>
+                )}
                 <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 10, borderTop: "1px solid rgba(255,255,255,0.10)", background: "rgba(255,255,255,0.02)", flexWrap: "wrap" }}>
                   <button className={`${s.pill} ${b.isActive ? s.pillOn : s.pillOff}`} style={{ cursor: "pointer", border: "none" }} onClick={() => toggle(b)}>
                     {b.isActive ? "Активний" : "Прихований"}

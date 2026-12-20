@@ -5,13 +5,15 @@ import Link from "next/link";
 import { Icon } from "./icons";
 import { ASSET_ICONS } from "@/data/site";
 import { useCart, type PriceChange, MAX_QTY } from "@/features/cart/CartContext";
-import { usePublicCatalog, useGloss, useContacts } from "@/features/publicData";
+import { usePublicCatalog, useOrderableProducts, useGloss, useContacts } from "@/features/publicData";
 import PickupPicker from "./PickupPicker";
 import { dayOptions, firstPickupDay, isPickupStillValid, weekdayLabel } from "@/lib/kyivTime";
 import type { Product, CartItem } from "@/lib/types";
 import { useScrollLock } from "@/lib/scrollLock";
 import ThumbImg from "./ThumbImg";
 import { formatPhone, isPhoneValid, phoneDigits } from "@/lib/phone";
+import { telegramTrackUrl } from "@/lib/orderStatus";
+import { rememberOrder } from "@/components/ActiveOrderChip";
 import { useCustomerProfile, updateCustomerPhone, useIsSignedIn, fetchActiveCertificates, signUpCustomer, type MyCertificate } from "@/features/account";
 import { EMAIL_RE, MIN_PASSWORD, signUpErrorText } from "./AuthForm";
 import PasswordInput from "./PasswordInput";
@@ -49,6 +51,7 @@ function orderErrorText(code: string | undefined, status: number): string {
     case "invalid_qty": return `Некоректна кількість товару: від 1 до ${MAX_QTY} шт однієї позиції.`;
     case "too_many_items": return "Забагато різних позицій в одному замовленні. Розбийте його на кілька або зателефонуйте нам.";
     case "item_unavailable": return "Деякі товари вже недоступні — ми прибрали їх з кошика. Перевірте замовлення й підтвердіть ще раз.";
+    case "phone_invalid": return "Перевірте номер телефону: 10 цифр, наприклад 093 728 42 98.";
     case "consent_required": return "Підтвердіть згоду на обробку персональних даних.";
     case "address_required": return "Вкажіть адресу доставки.";
     case "pickup_date_invalid": return "Обраний день уже недоступний — оберіть, будь ласка, інший.";
@@ -66,7 +69,9 @@ export default function CartDrawer({ isOpen, onClose }: { isOpen: boolean; onClo
   const catalog = usePublicCatalog();
   const contacts = useContacts();
   // звіряємо кошик (localStorage) з актуальним каталогом: ціни, назви, зниклі товари
-  useEffect(() => { syncCatalog(catalog); }, [catalog, syncCatalog]);
+  // звіряємо з усім, що можна замовити (меню + приховані товари з банерів), інакше товар із банера зникав би з кошика
+  const orderable = useOrderableProducts();
+  useEffect(() => { syncCatalog(orderable); }, [orderable, syncCatalog]);
   const extras = useMemo(
     () => catalog.filter((p) => p.category === EXTRAS_CATEGORY).sort((a, b) => a.price - b.price),
     [catalog]
@@ -106,6 +111,8 @@ export default function CartDrawer({ isOpen, onClose }: { isOpen: boolean; onClo
   // «Не телефонуйте мені для підтвердження замовлення»
   const [noCall, setNoCall] = useState(false);
   const [doneNoCall, setDoneNoCall] = useState(false);
+  // стеження за щойно оформленим замовленням: токен посилання й чи статуси вже йдуть у Telegram
+  const [doneTrack, setDoneTrack] = useState<{ token: string; telegram: boolean } | null>(null);
   const phoneFromProfile = useRef<string | null>(null);
   useEffect(() => {
     if (!profile) return;
@@ -337,7 +344,7 @@ export default function CartDrawer({ isOpen, onClose }: { isOpen: boolean; onClo
           promo: promoInfo?.code ?? "", useCertificate: useCert && certOk, consent, noCall, items,
         }),
       });
-      const j = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; badIds?: unknown; total?: unknown };
+      const j = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; badIds?: unknown; total?: unknown; trackToken?: unknown; telegram?: unknown };
       if (!res.ok || !j.ok) {
         if (j.error === "item_unavailable" && Array.isArray(j.badIds)) {
           removeUnavailable(j.badIds.filter((x): x is string => typeof x === "string"));
@@ -356,6 +363,10 @@ export default function CartDrawer({ isOpen, onClose }: { isOpen: boolean; onClo
       setServerTotal(typeof j.total === "number" && j.total !== payable ? j.total : null);
       setDoneNoCall(noCall);
       setNoCall(false);
+      if (typeof j.trackToken === "string") {
+        setDoneTrack({ token: j.trackToken, telegram: j.telegram === true });
+        rememberOrder(j.trackToken); // щоб статус було видно, коли людина повернеться на сайт
+      } else setDoneTrack(null);
       setStep("done");
       // клієнт погодився оновити номер у профілі (тихо: замовлення вже прийняте)
       if (phoneDiffers && savePhoneToProfile && profile) updateCustomerPhone(profile.id, phone.trim()).catch(() => {});
@@ -402,6 +413,19 @@ export default function CartDrawer({ isOpen, onClose }: { isOpen: boolean; onClo
                 ? <>Замовлення прийнято. Як ви просили, телефонувати для підтвердження не будемо.</>
                 : <>Замовлення прийнято. Найближчим часом ми зв&apos;яжемося з вами для підтвердження.</>}
             </p>
+            {doneTrack && (
+              <div style={{ marginTop: 18, paddingTop: 18, borderTop: "1px solid var(--border)", maxWidth: 300, display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+                <p style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.6, margin: 0 }}>
+                  {doneTrack.telegram
+                    ? <>Статус замовлення напишемо вам у Telegram. Його також видно на сайті.</>
+                    : <>Статус замовлення і час готовності — на сайті{telegramTrackUrl(doneTrack.token) ? <> або в Telegram: натисніть кнопку, а в боті — <b style={{ color: "var(--text-primary)" }}>Start</b></> : null}.</>}
+                </p>
+                {!doneTrack.telegram && telegramTrackUrl(doneTrack.token) && (
+                  <a className="btn-secondary" href={telegramTrackUrl(doneTrack.token)!} target="_blank" rel="noopener noreferrer">Стежити в Telegram</a>
+                )}
+                <a href={`/order/${doneTrack.token}`} style={{ fontSize: 13, color: "var(--accent)", borderBottom: "1px dashed currentColor" }}>Статус на сайті</a>
+              </div>
+            )}
             {accCreated && (
               <p style={{ fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.6, maxWidth: 300, marginTop: 10 }}>
                 🎁 Акаунт створено.{" "}

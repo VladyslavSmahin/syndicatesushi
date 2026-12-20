@@ -5,10 +5,12 @@ import { useRouter } from "next/navigation";
 import { Icon } from "./icons";
 import { TEXTS } from "@/data/site";
 import { useScrollLock } from "@/lib/scrollLock";
+import { formatPhone, isPhoneValid } from "@/lib/phone";
+import { useCustomerProfile } from "@/features/account";
 
 // ліміти довжини — ті самі, що перевіряє /api/review
 const MAX_NAME = 100;
-const MAX_CONTACT = 100;
+const MAX_PHONE = 30;
 const MAX_TEXT = 2000;
 
 /** Модалка «Залишити відгук». 5★ публікуються одразу (див. /api/review), решта — після модерації. */
@@ -24,6 +26,14 @@ export default function ReviewFormModal({ open, onClose }: { open: boolean; onCl
   const [error, setError] = useState("");
 
   useScrollLock(open);
+
+  // залогінений клієнт — імʼя й номер підставляємо з профілю (як у кошику)
+  const profile = useCustomerProfile(open);
+  useEffect(() => {
+    if (!open || !profile) return;
+    if (profile.name) setName((v) => v || profile.name!.slice(0, MAX_NAME));
+    if (profile.phone) setContact((v) => v || formatPhone(profile.phone!));
+  }, [open, profile]);
 
   useEffect(() => {
     if (!open) return;
@@ -41,7 +51,7 @@ export default function ReviewFormModal({ open, onClose }: { open: boolean; onCl
   if (!open) return null;
 
   // порожні після trim поля не вважаємо заповненими (пробіли сервер однаково відхилить)
-  const canSubmit = !!name.trim() && !!contact.trim() && !!text.trim();
+  const canSubmit = !!name.trim() && isPhoneValid(contact) && !!text.trim();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -59,8 +69,10 @@ export default function ReviewFormModal({ open, onClose }: { open: boolean; onCl
       if (!res.ok) {
         setError(
           res.status === 429 ? "Забагато спроб поспіль. Зачекайте хвилину й спробуйте ще раз."
-          : j.error === "field_too_long" ? "Задовгий текст: імʼя та контакт — до 100 символів, відгук — до 2000."
-          : j.error === "missing_fields" ? "Заповніть імʼя, контакт і текст відгуку."
+          : j.error === "no_orders" ? "Відгук можуть залишити гості, які вже замовляли в нас. На цей номер замовлень не знайшли — вкажіть номер, з якого робили замовлення."
+          : j.error === "phone_invalid" ? "Перевірте номер телефону: 10 цифр, наприклад 093 728 42 98."
+          : j.error === "field_too_long" ? "Задовгий текст: імʼя — до 100 символів, відгук — до 2000."
+          : j.error === "missing_fields" ? "Заповніть імʼя, телефон і текст відгуку."
           : "Не вдалося надіслати відгук. Спробуйте ще раз пізніше."
         );
         return;
@@ -128,8 +140,12 @@ export default function ReviewFormModal({ open, onClose }: { open: boolean; onCl
           <form onSubmit={handleSubmit}>
             <div style={{ display: "grid", gridTemplateColumns: "var(--form-2col)", gap: 12, marginBottom: 12 }}>
               <input className="form-input" placeholder="Ім'я" value={name} maxLength={MAX_NAME} onChange={(e) => setName(e.target.value)} />
-              <input className="form-input" placeholder="Телефон або email" value={contact} maxLength={MAX_CONTACT} onChange={(e) => setContact(e.target.value)} />
+              <input className="form-input" type="tel" inputMode="numeric" autoComplete="tel" placeholder="Телефон: 093 728 42 98"
+                value={contact} maxLength={MAX_PHONE} onChange={(e) => setContact(formatPhone(e.target.value))} />
             </div>
+            <p style={{ fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.5, margin: "-4px 0 12px" }}>
+              Вкажіть номер, з якого замовляли: відгуки приймаємо від гостей, які вже робили в нас замовлення.
+            </p>
 
             <div style={{ marginBottom: 12, padding: "14px 16px", background: "var(--bg-elevated)", border: "1px solid var(--border-light)", display: "flex", alignItems: "center", gap: 16 }}>
               <span style={{ fontSize: 11, fontWeight: 300, letterSpacing: 2, textTransform: "uppercase", color: "var(--text-secondary)" }}>Оцінка:</span>

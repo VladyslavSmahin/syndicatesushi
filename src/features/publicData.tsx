@@ -41,6 +41,8 @@ export interface PubReview {
 
 export interface PublicData {
   catalog: Product[];
+  /** товари поза меню, які все одно можна замовити (привʼязані до банерів) */
+  extraProducts?: Product[];
   categories: PubCategory[];
   subcategories: PubSubcategory[];
   promos: Promo[];
@@ -63,24 +65,33 @@ const PROMO_TICK_MS = 30_000;
 export function PublicDataProvider({ value, children }: { value: PublicData; children: React.ReactNode }) {
   // ціни «на зараз»: сторінка кешується й може бути відкрита годинами — акція має вимкнутись вчасно
   const raw = value.catalog;
-  const [promoKey, setPromoKey] = useState(() => promoStateKey(raw, new Date()));
+  const extra = value.extraProducts;
+  // акції відстежуємо і на меню, і на прихованих товарах із банерів
+  const all = useMemo(() => (extra?.length ? [...raw, ...extra] : raw), [raw, extra]);
+  const [promoKey, setPromoKey] = useState(() => promoStateKey(all, new Date()));
   useEffect(() => {
-    if (!raw.some((p) => p.promoRules?.length)) return;
-    const sync = () => setPromoKey(promoStateKey(raw, new Date())); // той самий рядок — без перерендеру
+    if (!all.some((p) => p.promoRules?.length)) return;
+    const sync = () => setPromoKey(promoStateKey(all, new Date())); // той самий рядок — без перерендеру
     sync();
     const id = setInterval(sync, PROMO_TICK_MS);
     return () => clearInterval(id);
-  }, [raw]);
+  }, [all]);
   const live = useMemo(
-    () => ({ ...value, catalog: withPromoPrices(raw, new Date()) }),
+    () => ({ ...value, catalog: withPromoPrices(raw, new Date()), extraProducts: extra?.length ? withPromoPrices(extra, new Date()) : extra }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- promoKey: перерахунок, коли змінився набір діючих акцій
-    [value, raw, promoKey]
+    [value, raw, extra, promoKey]
   );
   return <Ctx.Provider value={live}>{children}</Ctx.Provider>;
 }
 
 export function usePublicCatalog(): Product[] {
   return useContext(Ctx).catalog;
+}
+
+/** Усе, що можна покласти в кошик: меню + приховані товари з банерів. Для звірки кошика й кліку по банеру. */
+export function useOrderableProducts(): Product[] {
+  const { catalog, extraProducts } = useContext(Ctx);
+  return useMemo(() => (extraProducts?.length ? [...catalog, ...extraProducts] : catalog), [catalog, extraProducts]);
 }
 
 export function usePublicCategories(opts?: { navOnly?: boolean }): PubCategory[] {

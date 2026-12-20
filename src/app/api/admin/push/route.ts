@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { customerPromoAudience, notifyCustomerOrderStatus, pushConfigured, sendCustomerPromo, sendPush } from "@/lib/push.server";
+import { customerPromoAudience, pushConfigured, sendCustomerPromo, sendPush } from "@/lib/push.server";
+import { notifyCustomerOrder } from "@/lib/orderNotify.server";
 
 export const runtime = "nodejs";
 
@@ -67,17 +68,19 @@ export async function POST(req: Request) {
     const r = await sendPush(rows, {
       title: "🔔 Тестове сповіщення",
       body: "Сповіщення про нові замовлення працюють на цьому пристрої.",
-      url: "/admin/orders/board",
+      url: "/admin",
       tag: "test",
     });
     return NextResponse.json({ ok: r.sent > 0, ...r });
   }
 
-  if (body.action === "order-status") {
+  // зміна на дошці → клієнту: пуш (статус) і Telegram (статус / час готовності / оплата)
+  if (body.action === "order-status" || body.action === "order-ready-time" || body.action === "order-paid") {
     const orderId = (body as { orderId?: unknown }).orderId;
     if (typeof orderId !== "string" || !/^[0-9a-f-]{36}$/i.test(orderId)) return NextResponse.json({ ok: false, error: "bad_order" }, { status: 400 });
-    const r = await notifyCustomerOrderStatus(orderId);
-    return NextResponse.json({ ok: true, sent: r.sent });
+    const event = body.action === "order-status" ? "status" : body.action === "order-paid" ? "paid" : "ready-time";
+    const r = await notifyCustomerOrder(orderId, event);
+    return NextResponse.json({ ok: true, sent: r.push, telegram: r.telegram });
   }
 
   if (body.action === "promo-audience" || body.action === "promo") {

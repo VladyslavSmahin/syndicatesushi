@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Icon } from "./icons";
 import BrandMark from "./BrandMark";
 import AdminLink from "./AdminLink";
+import SeasonPreview from "./SeasonPreview";
 import { ASSET_ICONS } from "@/data/site";
 import { useCart } from "@/features/cart/CartContext";
 import { usePublicCategories, usePublicNavSpecials, useContacts } from "@/features/publicData";
@@ -95,6 +96,8 @@ export default function Header({
           {/* пошук — полем угорі Hero (див. Hero), у шапці лише кабінет */}
           {/* «Адмінка» (лише співробітникам) — на мобільному в бургер-меню (у шапці мало місця) */}
           <AdminLink className="desktop-only" />
+          {/* перегляд сезонних тем — лише admin, нічого не зберігає */}
+          <SeasonPreview className="desktop-only" />
           {/* перемикач теми: на ПК — у шапці, на телефоні — у бургер-меню (у шапці мало місця) */}
           <ThemeToggle className="desktop-only" />
           <button

@@ -21,13 +21,16 @@ const TRASH = { href: "/admin/deleted", label: "Кошик" };
 // групи меню за замовчуванням згорнуті; стан запамʼятовуємо для кожного співробітника (localStorage, ключ з id)
 const collapsedKey = (uid: string) => `admin-nav-collapsed:${uid}`;
 
-// «Огляд» + «Клієнти» + «Статистика» + «Лояльність» — одна сторінка з табами (пункт меню — лише «Огляд»).
+// Головна адмінки — одна сторінка з табами (пункт меню — лише «Огляд»): одразу відкривається дошка замовлень,
+// далі «Огляд», «Клієнти», «Статистика», «Лояльність», «Відгуки».
 // adminOnly — таб бачить лише admin (у «Лояльності» фінанси бізнесу)
 const OVERVIEW_TABS: { href: string; label: string; adminOnly?: boolean }[] = [
-  { href: "/admin", label: "Огляд" },
+  { href: "/admin", label: "Дошка замовлень" },
+  { href: "/admin/overview", label: "Огляд" },
   { href: "/admin/customers", label: "Клієнти" },
   { href: "/admin/stats", label: "Статистика" },
   { href: "/admin/loyalty", label: "Лояльність", adminOnly: true },
+  { href: "/admin/reviews", label: "Відгуки" },
 ];
 const isOverview = (p: string) => OVERVIEW_TABS.some((t) => t.href === p);
 /** Пункт меню, що відповідає сторінці (таби огляду → «Огляд»). */
@@ -43,13 +46,6 @@ const NAV: { group: string; items: { href: string; label: string }[] }[] = [
       { href: "/admin/products", label: "Товари" },
       { href: "/admin/ingredients", label: "Інгредієнти" },
       { href: "/admin/price-history", label: "Історія цін" },
-    ],
-  },
-  {
-    group: "Замовлення",
-    items: [
-      { href: "/admin/orders/board", label: "Дошка замовлень" },
-      { href: "/admin/reviews", label: "Відгуки" },
     ],
   },
   {
@@ -75,7 +71,8 @@ const NAV: { group: string; items: { href: string; label: string }[] }[] = [
 
 // Пошук розділу: назва + слова, якими співробітники шукають (укр. і рос.), напр. «знижка» → Акції
 const NAV_KEYWORDS: Record<string, string> = {
-  "/admin": "огляд обзор дашборд головна",
+  "/admin": "замовлення заказы дошка заявки головна",
+  "/admin/overview": "огляд обзор дашборд меню сайту",
   "/admin/customers": "клієнти клиенты покупці користувачі бали реферали друзі",
   "/admin/stats": "статистика графік продажі виручка аналітика выручка",
   "/admin/loyalty": "лояльність лояльность бонуси бонусы рівні уровни vip подарунки подарки досягнення",
@@ -84,7 +81,6 @@ const NAV_KEYWORDS: Record<string, string> = {
   "/admin/products": "товари товары страви блюда меню роли сети ціна цена бейдж хіт нове фото склад наявність",
   "/admin/ingredients": "інгредієнти ингредиенты кбжу калорії грамовка",
   "/admin/price-history": "історія цін история цен зміна цін",
-  "/admin/orders/board": "замовлення заказы дошка заявки",
   "/admin/reviews": "відгуки отзывы рейтинг",
   "/admin/settings": "доставка налаштування настройки мінімальна сума зони",
   "/admin/contacts": "контакти контакты телефон адреса години роботи график соцмережі",
@@ -183,7 +179,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
 
   // ---- свайп вліво/вправо (телефон) — сусідній розділ меню, наскрізь через групи ----
   const touch = useRef<{ x: number; y: number; t: number; skip: boolean } | null>(null);
-  // свайп іде і по табах огляду: Огляд → Клієнти → Статистика → Категорії…
+  // свайп іде і по табах головної: Дошка → Огляд → Клієнти → … → Відгуки → Категорії…
   const flat = NAV.flatMap((g) => g.items).flatMap((it) => (it.href === "/admin" ? OVERVIEW_TABS : [it]));
   const onTouchStart = (e: React.TouchEvent) => {
     const t = e.touches[0];
@@ -253,7 +249,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
   if (!user) return null;
 
   const title =
-    [...NAV.flatMap((g) => g.items), ...OVERVIEW_TABS, TRASH].find((i) => i.href === pathname)?.label ?? "Адмінка";
+    [...OVERVIEW_TABS, ...NAV.flatMap((g) => g.items), TRASH].find((i) => i.href === pathname)?.label ?? "Адмінка";
 
   return (
     <div className={s.frame}>

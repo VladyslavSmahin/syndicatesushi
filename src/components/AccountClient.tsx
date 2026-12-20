@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { useAccount, signOutCustomer, updatePassword, fetchMyReferral, type AccountOrder, type MyReferral, type FriendStatus } from "@/features/account";
+import { CUSTOMER_STATUS_SHORT, isActiveOrder } from "@/lib/orderStatus";
 import { refLink, REF_PERCENT, REF_MIN_TOTAL, CERT_AMOUNT, CERT_MIN_ORDER } from "@/lib/referral";
 import { MIN_PASSWORD } from "./AuthForm";
 import { useRouter } from "next/navigation";
@@ -497,6 +498,11 @@ function OrderRow({ order: o, first }: { order: AccountOrder; first: boolean }) 
         }}>
         <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14, minWidth: 0 }}>
           <span style={{ fontWeight: 600 }}>{date}</span>
+          {(isActiveOrder(o.status) || o.status === "canceled") && (
+            <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 999, border: "1px solid var(--border-light)", color: o.status === "canceled" ? "var(--text-secondary)" : "var(--accent)", whiteSpace: "nowrap" }}>
+              {CUSTOMER_STATUS_SHORT[o.status]}
+            </span>
+          )}
         </span>
         <span style={{ fontSize: 15, fontWeight: 700, whiteSpace: "nowrap" }}>{o.total} грн</span>
         <span style={{ fontSize: 12, color: "var(--text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>

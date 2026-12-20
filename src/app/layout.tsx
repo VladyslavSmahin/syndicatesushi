@@ -10,6 +10,8 @@ import PhoneRequiredModal from "@/components/PhoneRequiredModal";
 import FavoritesFab from "@/components/FavoritesFab";
 import RefCapture from "@/components/RefCapture";
 import { THEME_BOOT } from "@/lib/theme";
+import { SEASON_BOOT } from "@/lib/season";
+import SeasonLayer from "@/components/SeasonLayer";
 import { SITE_URL, SITE_NAME, CITY, DEFAULT_TITLE, TITLE_TEMPLATE, DEFAULT_DESCRIPTION } from "@/lib/seo";
 import { fetchOgImage } from "@/features/ogImage.server";
 import "./globals.css";
@@ -83,9 +85,13 @@ export default function RootLayout({
     <html lang="uk" className={`${cormorant.variable} ${jost.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
+        {/* сезон (data-season) — теж до першого малювання, щоб смуга під гірлянду не зсувала сторінку після завантаження */}
+        <script dangerouslySetInnerHTML={{ __html: SEASON_BOOT }} />
       </head>
       <body>
         <CartProvider><FavoritesProvider>{children}<FavoritesFab /></FavoritesProvider></CartProvider>
+        {/* сезонне оформлення (сніг, гірлянда) — на всіх сторінках сайту; поза сезоном і в адмінці нічого не рендерить */}
+        <SeasonLayer />
         <ScrollTopButton />
         <NavTracker />
         <PhoneRequiredModal />

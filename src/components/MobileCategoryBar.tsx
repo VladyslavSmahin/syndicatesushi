@@ -33,6 +33,7 @@ export default function MobileCategoryBar({
   return (
     <div
       className="silver-strip"
+      data-season-under /* сезонна гірлянда висить під цією панеллю */
       style={{
         // закріплена під шапкою (над пошуком); висота — var(--mcat-h) у globals.css
         position: "fixed", left: 10, right: 10, top: "var(--header-h)", zIndex: 99,

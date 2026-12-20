@@ -182,7 +182,7 @@ function OrdersBlock({ today, firstDay }: BlockProps) {
         <>
           <div className={s.statGridCompact} style={BLOCK_PAD}>
             <Stat num={stats.ok} label="Замовлень" sub={stats.canceled ? `+ ${stats.canceled} скасовано` : undefined}
-              href={`/admin/orders/board?date=${from === to ? from : "all"}`} />
+              href={`/admin?date=${from === to ? from : "all"}`} />
             <Stat num={money(stats.revenue)} label="Виручка" />
             <Stat num={stats.ok ? money(stats.avg) : "—"} label="Середній чек" />
             <Stat num={stats.uniquePhones} label="Унікальних клієнтів" sub="за номером телефону" href="/admin/customers" />

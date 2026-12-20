@@ -17,7 +17,7 @@ export function AdminPwaBoot() {
   const pathname = usePathname();
   useEffect(() => { registerAdminServiceWorker(); }, []);
   useEffect(() => {
-    const onOrders = pathname.startsWith("/admin/orders");
+    const onOrders = pathname === "/admin"; // дошка замовлень — головна адмінки
     const sync = () => {
       if (document.visibilityState === "visible") void syncSeen(onOrders ? { orders: true } : {});
     };

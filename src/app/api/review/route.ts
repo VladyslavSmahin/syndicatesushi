@@ -4,10 +4,13 @@ import { PUBLIC_TAG } from "@/features/publicCache";
 import { sendTelegramMessage, esc } from "@/lib/telegram";
 import { SITE_URL } from "@/lib/seo";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
+import { formatPhone, isPhoneValid, phoneDigits } from "@/lib/phone";
 import { rateLimit, clientIp } from "@/lib/rateLimit";
 
 interface ReviewBody {
   name: string;
+  /** номер телефону, з якого замовляли (поле історично зветься contact) */
   contact: string;
   rating: number;
   text: string;
@@ -42,6 +45,32 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "field_too_long" }, { status: 400 });
   }
 
+  // Відгук — лише від тих, хто в нас замовляв: є замовлення з акаунта або на цей номер (скасовані не рахуються).
+  if (!isPhoneValid(contact)) {
+    return NextResponse.json({ ok: false, error: "phone_invalid" }, { status: 400 });
+  }
+  const phoneNorm = phoneDigits(contact); // той самий вигляд, що й orders.phone_norm (normalize_phone у БД)
+  let userId: string | null = null;
+  try {
+    const { data: { user } } = await (await createClient()).auth.getUser();
+    userId = user?.id ?? null;
+  } catch { /* без сесії — перевіряємо лише за номером */ }
+
+  const admin = createAdminClient();
+  const owner = [userId && `user_id.eq.${userId}`, `phone_norm.eq.${phoneNorm}`].filter(Boolean).join(",");
+  const { count: ordersCount, error: ordersErr } = await admin
+    .from("orders").select("id", { count: "exact", head: true })
+    .or(owner).neq("status", "canceled");
+  if (ordersErr) {
+    // не змогли перевірити — не пропускаємо мовчки й не звинувачуємо клієнта
+    console.error("review orders check failed:", ordersErr.message);
+    return NextResponse.json({ ok: false, error: "check_failed" }, { status: 502 });
+  }
+  if (!ordersCount) {
+    return NextResponse.json({ ok: false, error: "no_orders" }, { status: 403 });
+  }
+  const contactText = formatPhone(contact);
+
   const r = Number(rating);
   const ratingVal = r >= 1 && r <= 5 ? Math.floor(r) : null;
 
@@ -49,8 +78,8 @@ export async function POST(req: Request) {
   const autoApproved = ratingVal === 5;
   let saved = false;
   try {
-    const { error } = await createAdminClient().from("reviews").insert({
-      author_name: name.trim(), contact: contact.trim(), rating: ratingVal, text: text.trim(),
+    const { error } = await admin.from("reviews").insert({
+      author_name: name.trim(), contact: contactText, rating: ratingVal, text: text.trim(),
       status: autoApproved ? "approved" : "pending",
     });
     if (error) console.error("review insert failed:", error.message);
@@ -68,7 +97,8 @@ export async function POST(req: Request) {
     "📝 <b>НОВИЙ ВІДГУК</b>",
     "",
     `👤 <b>Ім'я:</b> ${esc(name)}`,
-    `📞 <b>Контакт:</b> ${esc(contact)}`,
+    `📞 <b>Телефон:</b> ${esc(contactText)}`,
+    `🧾 <b>Замовлень на цей номер${userId ? " / акаунт" : ""}:</b> ${ordersCount}`,
     `⭐ <b>Оцінка:</b> ${stars}`,
     "",
     esc(text),

@@ -1,19 +1,25 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { usePublicBanners } from "@/features/publicData";
+import { usePublicBanners, useOrderableProducts } from "@/features/publicData";
+import { useCart } from "@/features/cart/CartContext";
 
 const AUTO_MS = 5000;  // авто-перемикання кожні 5с
 const SWIPE_PX = 30;    // з якого зсуву перемикає повільний свайп (або 8% ширини банера, що менше)
 const FLICK_PX = 10;    // швидкий змах: достатньо такого зсуву…
 const FLICK_SPEED = 0.25; // …якщо палець рухався швидше за 0.25 px/мс
 
-// Hero-слайдер банерів: картинки, які клієнт завантажує в адмінці (без кліку/ціни).
+// Hero-слайдер банерів: картинки, які клієнт завантажує в адмінці. Якщо до банера привʼязано товар
+// (у т.ч. прихований з меню) — клік по банеру або кнопка під ним кладе товар у кошик і відкриває кошик.
 // Телефон: банер на всю ширину, сусідні — за краєм. ПК: поточний по центру, попередній і наступний
 // виглядають напівпрозорими з боків (клік по них — перейти). Свайп / перетягування, стрілки й точки під банером,
 // авто-перемикання (пауза, поки курсор над банером, палець на ньому або вкладка прихована).
-export default function HeroPromoSlider() {
+export default function HeroPromoSlider({ onCartOpen }: { onCartOpen?: () => void }) {
   const banners = usePublicBanners();
+  const products = useOrderableProducts();
+  const { items: cartItems, add } = useCart();
+  // щойно гортали банер — наступний click (він прилітає після pointerup) не має класти товар у кошик
+  const swiped = useRef(false);
   const len = banners.length;
   const [current, setCurrent] = useState(0);
   const [dx, setDx] = useState(0);          // зсув під пальцем/мишею, px
@@ -45,6 +51,7 @@ export default function HeroPromoSlider() {
   if (!len) return null; // немає активних банерів — слайдер не показуємо
 
   const onDown = (e: React.PointerEvent) => {
+    swiped.current = false;
     if (len < 2 || (e.pointerType === "mouse" && e.button !== 0)) return;
     drag.current = { x: e.clientX, y: e.clientY, id: e.pointerId, horizontal: null, t0: performance.now() };
   };
@@ -67,6 +74,7 @@ export default function HeroPromoSlider() {
     drag.current = null;
     const moved = dxRef.current;
     dxRef.current = 0;
+    swiped.current = !!d?.horizontal;
     if (d?.horizontal) {
       const w = boxRef.current?.clientWidth ?? 400;
       const far = Math.abs(moved) > Math.min(SWIPE_PX, w * 0.08);
@@ -76,6 +84,19 @@ export default function HeroPromoSlider() {
     }
     setDx(0);
   };
+
+  const productOf = (i: number) => {
+    const id = banners[i]?.productId;
+    return id ? products.find((p) => p.id === id) : undefined;
+  };
+  // товар уже в кошику — вдруге не додаємо (випадковий повторний клік), просто показуємо кошик
+  const toCart = (i: number) => {
+    const p = productOf(i);
+    if (!p) return;
+    if (!cartItems.some((c) => c.id === p.id)) add(p);
+    onCartOpen?.();
+  };
+  const currentProduct = productOf(current);
 
   return (
     <div className="hps-wrap">
@@ -98,17 +119,34 @@ export default function HeroPromoSlider() {
         const o = offsetOf(i);
         // слайд, що був далеко (прихований), «перестрибує» на нове місце без анімації — не пролітає через видимі
         const jump = Math.abs(prevOffsets.current[i] ?? o) >= 2;
+        const p = o === 0 ? productOf(i) : undefined;
         return (
-          <div key={b.id} className="hps-slide" data-pos={o === 0 ? "center" : Math.abs(o) === 1 ? "side" : "far"}
+          <div key={b.id} className={`hps-slide${p ? " buy" : ""}`} data-pos={o === 0 ? "center" : Math.abs(o) === 1 ? "side" : "far"}
             aria-hidden={o !== 0}
+            role={p ? "button" : undefined} tabIndex={p ? 0 : undefined}
+            aria-label={p ? `Додати в кошик: ${p.name}, ${p.price} грн` : undefined}
             style={{ "--o": o, transition: dx || jump ? "none" : undefined } as CSSProperties}
-            onClick={() => { if (Math.abs(o) === 1) go(i); }}>
+            onKeyDown={p ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toCart(i); } } : undefined}
+            onClick={() => {
+              if (swiped.current) { swiped.current = false; return; }
+              if (Math.abs(o) === 1) go(i);
+              else if (o === 0) toCart(i);
+            }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={b.image} alt="" draggable={false} loading={i === 0 ? "eager" : "lazy"} />
           </div>
         );
       })}
     </div>
+
+      {/* кнопка замовлення — під банером (не на ньому), щоб не закривати намальований текст */}
+      {currentProduct && (
+        <button type="button" className="hps-buy" onClick={() => toCart(current)}>
+          <span className="hps-buy-name">{currentProduct.name}</span>
+          <span className="hps-buy-price">{currentProduct.price} грн</span>
+          <span className="hps-buy-cta">У кошик</span>
+        </button>
+      )}
 
       {/* стрілки й точки — під банером, щоб не закривати текст і ціну на картинці */}
       {len > 1 && (

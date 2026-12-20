@@ -5,6 +5,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { parseContacts } from "@/lib/contacts";
+import { isPhoneValid } from "@/lib/phone";
+import { notifyCustomerOrder } from "@/lib/orderNotify.server";
 import { activePromo, timeToMinutes, type PromoRule } from "@/lib/promoPrice";
 import { kyivNow, addDays, parseHours, toMinutes, PICKUP_DAYS_AHEAD, PICKUP_STEP_MIN } from "@/lib/kyivTime";
 import { findReferrer, referralBlock, firstName, REFERRAL_PERCENT, REFERRAL_MIN_TOTAL, activeCertificate, claimCertificate, referrerOfUser, releaseCertificate, bindCertificate } from "@/lib/referral.server";
@@ -110,6 +112,10 @@ export async function POST(req: Request) {
   }
   if (consent !== true) {
     return NextResponse.json({ ok: false, error: "consent_required" }, { status: 400 });
+  }
+  // номер обовʼязковий і справжній за форматом (0XX XXX XX XX) — за ним перевіряємо, чи людина замовляла
+  if (!isPhoneValid(phone)) {
+    return NextResponse.json({ ok: false, error: "phone_invalid" }, { status: 400 });
   }
   if (delivery === "delivery" && !address?.trim()) {
     return NextResponse.json({ ok: false, error: "address_required" }, { status: 400 });
@@ -347,6 +353,28 @@ export async function POST(req: Request) {
   } catch (e) {
     console.error("order insert failed:", (e as Error).message);
   }
+  // ---- Стеження: токен посилання /order/<токен>; якщо цей номер уже підписаний на бота — статуси підуть у Telegram ----
+  // Окремим запитом (не в insert): поки міграцію 20261220130000 не застосовано, колонок немає —
+  // замовлення все одно має зберегтися, просто без стеження.
+  let trackToken: string | null = null;
+  let tgLinked = false;
+  if (dbSaved && orderId) {
+    try {
+      const { data: t } = await supabase.from("orders").select("track_token").eq("id", orderId).maybeSingle();
+      trackToken = (t as { track_token?: string } | null)?.track_token ?? null;
+      if (trackToken && phoneNorm) {
+        const { data: tc } = await supabase.from("telegram_clients").select("chat_id")
+          .eq("phone_norm", phoneNorm).order("last_seen_at", { ascending: false }).limit(1);
+        if (tc?.length) {
+          const { error: linkErr } = await supabase.from("orders").update({ tg_chat_id: tc[0].chat_id }).eq("id", orderId);
+          tgLinked = !linkErr;
+        }
+      }
+    } catch (e) {
+      console.error("order tracking setup failed:", (e as Error).message);
+    }
+  }
+
   // сертифікат: привʼязуємо до замовлення, а якщо замовлення не збереглося — повертаємо клієнту
   if (certId) {
     try { if (orderId) await bindCertificate(supabase, certId, orderId); else await releaseCertificate(supabase, certId); }
@@ -458,8 +486,11 @@ export async function POST(req: Request) {
   // Пуш персоналу (застосунок «SS Адмінка») — після відповіді клієнту, щоб не затримувати оформлення
   if (dbSaved) {
     after(() => notifyStaffNewOrder({ id: orderId, total, delivery, name: name.trim(), when: schedule || null, items: lineItems.length }));
+    // клієнт уже в боті — одразу пишемо йому «замовлення отримано»
+    if (tgLinked && orderId) { const id = orderId; after(() => notifyCustomerOrder(id, "received")); }
   }
 
-  // серверна сума — клієнт покаже її, якщо вона відрізняється від тієї, що бачив у кошику
-  return NextResponse.json({ ok: true, orderId, total });
+  // серверна сума — клієнт покаже її, якщо вона відрізняється від тієї, що бачив у кошику;
+  // trackToken — посилання стеження (null, якщо замовлення не збереглося в БД); telegram — статуси вже йдуть у бот
+  return NextResponse.json({ ok: true, orderId, total, trackToken, telegram: tgLinked });
 }
