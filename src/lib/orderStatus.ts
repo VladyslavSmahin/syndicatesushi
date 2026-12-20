@@ -17,8 +17,15 @@ export function canMoveStatus(from: OrderStatus, to: OrderStatus): boolean {
   return ORDER_FLOW.indexOf(to) > ORDER_FLOW.indexOf(from);
 }
 
-/** «Буде готове через…» — швидкі варіанти в хвилинах (дошка й кнопки в Telegram). */
-export const READY_PRESETS_MIN = [30, 45, 60, 90];
+/** Швидкі варіанти часу готовності, хвилини: від часу, який просив клієнт, а якщо він часу не обирав — від «зараз» (дошка й кнопки в Telegram). */
+export const READY_PRESETS_MIN = [15, 30, 45, 60];
+
+/** «13:00» + 15 хв → «13:15» (не далі 23:55). */
+export function addMinutes(time: string, min: number): string {
+  const [h, m] = time.split(":").map(Number);
+  const t = Math.min(23 * 60 + 55, h * 60 + m + min);
+  return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+}
 
 /** Підписи для персоналу. */
 export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
@@ -45,7 +52,7 @@ export interface StatusContext {
 
 /** Що бачить клієнт: короткий заголовок і пояснення (сайт, пуш, Telegram). */
 export function customerStatusText(status: OrderStatus, c: StatusContext): { title: string; body: string } {
-  const at = c.readyTime ? ` Буде готове о ${c.readyTime}.` : "";
+  const at = c.readyTime ? ` Орієнтовно буде готове о ${c.readyTime}.` : ""; // час вказує персонал, коли приймає замовлення
   switch (status) {
     case "new":
       return { title: "Замовлення отримано", body: "Ми побачили ваше замовлення й скоро його приймемо." };

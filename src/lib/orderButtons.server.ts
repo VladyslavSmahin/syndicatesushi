@@ -1,6 +1,6 @@
 import "server-only";
 import { tg } from "@/lib/telegramBot.server";
-import { ORDER_FLOW, ORDER_STATUS_LABEL, READY_PRESETS_MIN, canMoveStatus, isOrderStatus, type OrderStatus } from "@/lib/orderStatus";
+import { ORDER_FLOW, ORDER_STATUS_LABEL, READY_PRESETS_MIN, addMinutes, canMoveStatus, hhmm, isOrderStatus, type OrderStatus } from "@/lib/orderStatus";
 
 // Кнопки статусу під повідомленням про замовлення в робочому чаті Telegram.
 // Натиснули — статус змінюється в базі (дошка, кабінет і сторінка стеження беруть його звідти),
@@ -10,29 +10,36 @@ import { ORDER_FLOW, ORDER_STATUS_LABEL, READY_PRESETS_MIN, canMoveStatus, isOrd
 
 const btn = (text: string, data: string) => ({ text, callback_data: data });
 
-/** Клавіатура статусів: поточний позначено галочкою, далі — лише дозволені кроки вперед. */
-export function orderKeyboard(orderId: string, status: string) {
+/** Клавіатура статусів: поточний позначено галочкою, далі — лише дозволені кроки вперед. На «В процесі» видно обраний час готовності. */
+export function orderKeyboard(orderId: string, status: string, readyTime?: unknown) {
   const cur: OrderStatus = isOrderStatus(status) ? status : "new";
+  const at = hhmm(readyTime);
   if (cur === "canceled") return { inline_keyboard: [[btn("✖️ Скасовано", `os:canceled:${orderId}`)]] };
   const row = ORDER_FLOW.filter((s) => s !== "new" && (s === cur || canMoveStatus(cur, s)))
-    .map((s) => btn((s === cur ? "✅ " : "") + ORDER_STATUS_LABEL[s], `os:${s}:${orderId}`));
+    .map((s) => btn((s === cur ? "✅ " : "") + ORDER_STATUS_LABEL[s] + (s === cur && s === "confirmed" && at ? ` · на ${at}` : ""), `os:${s}:${orderId}`));
   const rows = [row];
   if (canMoveStatus(cur, "canceled")) rows.push([btn("Скасувати", `os:canceled:${orderId}`)]);
   return { inline_keyboard: rows };
 }
 
-/** Вибір часу готовності після «В процесі». clientTime — час, який обрав клієнт («18:30»), іде першим рядком. */
-export function orderTimeKeyboard(orderId: string, clientTime: string | null) {
+/**
+ * Вибір часу готовності після «В процесі». На кожній кнопці — конкретна година.
+ * clientTime — час, який просив клієнт («13:00»): він іде першим, далі +15/+30/+45/+60 хв від нього.
+ * Якщо клієнт часу не обирав — ті самі кроки рахуємо від now («12:40», київський час, округлений до 5 хв).
+ */
+export function orderTimeKeyboard(orderId: string, clientTime: string | null, now: string) {
+  const base = clientTime ?? now;
+  const opts = READY_PRESETS_MIN.map((m) => { const t = addMinutes(base, m); return btn(clientTime ? `+${m} хв · ${t}` : `${m} хв · ${t}`, `ot:${t.replace(":", "")}:${orderId}`); });
   const rows = [];
-  if (clientTime) rows.push([btn(`🕒 На ${clientTime} — як просив клієнт`, `ot:c:${orderId}`)]);
-  rows.push(READY_PRESETS_MIN.map((m) => btn(`${m} хв`, `ot:${m}:${orderId}`)));
-  rows.push([btn("Без часу", `ot:0:${orderId}`), btn("← Назад", `ob:${orderId}`)]);
+  if (clientTime) rows.push([btn(`🕒 ${clientTime} — як просив клієнт`, `ot:${clientTime.replace(":", "")}:${orderId}`)]);
+  rows.push(opts.slice(0, 2), opts.slice(2));
+  rows.push([btn("Без часу", `ot:none:${orderId}`), btn("← Назад", `ob:${orderId}`)]);
   return { inline_keyboard: rows };
 }
 
 export type OrderButton =
   | { kind: "status"; status: OrderStatus; orderId: string }
-  | { kind: "time"; pick: "client" | number; orderId: string } // number — через скільки хвилин; 0 — без часу
+  | { kind: "time"; time: string | null; orderId: string } // «13:15» або null — без часу
   | { kind: "back"; orderId: string };
 
 /** Розбір callback_data кнопки; null — не наша кнопка. */
@@ -40,8 +47,8 @@ export function parseOrderButton(data: string | undefined): OrderButton | null {
   if (!data) return null;
   let m = data.match(/^os:(confirmed|ready|done|canceled):([0-9a-f-]{36})$/i);
   if (m) return { kind: "status", status: m[1] as OrderStatus, orderId: m[2] };
-  m = data.match(/^ot:(c|\d{1,3}):([0-9a-f-]{36})$/i);
-  if (m) return { kind: "time", pick: m[1] === "c" ? "client" : Number(m[1]), orderId: m[2] };
+  m = data.match(/^ot:(none|[01]\d[0-5]\d|2[0-3][0-5]\d):([0-9a-f-]{36})$/i);
+  if (m) return { kind: "time", time: m[1] === "none" ? null : `${m[1].slice(0, 2)}:${m[1].slice(2)}`, orderId: m[2] };
   m = data.match(/^ob:([0-9a-f-]{36})$/i);
   return m ? { kind: "back", orderId: m[1] } : null;
 }
@@ -56,5 +63,5 @@ export async function setOrderKeyboard(messageId: number | null | undefined, mar
 }
 
 /** Показати під повідомленням поточний статус (після зміни будь-де: кнопкою чи на дошці). */
-export const syncOrderKeyboard = (orderId: string, status: string, messageId: number | null | undefined) =>
-  setOrderKeyboard(messageId, orderKeyboard(orderId, status));
+export const syncOrderKeyboard = (orderId: string, status: string, messageId: number | null | undefined, readyTime?: unknown) =>
+  setOrderKeyboard(messageId, orderKeyboard(orderId, status, readyTime));

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDbOrders, dbSetOrderStatus, dbAcceptOrder, dbSetOrderReadyTime, dbSetOrderPaid, dbOrderEvents, orderScheduleLabel, type DbOrder, type OrderEvent, type OrderStatus } from "@/features/admin/db";
-import { ORDER_FLOW, ORDER_STATUS_LABEL, READY_PRESETS_MIN, canMoveStatus, isOrderStatus } from "@/lib/orderStatus";
+import { ORDER_FLOW, ORDER_STATUS_LABEL, READY_PRESETS_MIN, addMinutes, canMoveStatus, isOrderStatus } from "@/lib/orderStatus";
 import { kyivNow } from "@/lib/kyivTime";
 import s from "@/components/admin/admin.module.css";
 
@@ -196,10 +196,12 @@ function AcceptDialog({ order, onAccept, onClose }: { order: DbOrder; onAccept: 
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 12 }}>
           <span style={{ color: "var(--text-secondary)" }}>Готове о</span>
           <input type="time" className={`${s.input} ${s.readyInput}`} value={time} onChange={(e) => setTime(e.target.value)} aria-label="На котру буде готове" autoFocus />
-          <span style={{ color: "var(--text-secondary)" }}>або через</span>
-          {READY_PRESETS.map((m) => (
-            <button key={m} type="button" className={s.readyChip} onClick={() => setTime(plusMinutes(m))} title={`Через ${m} хв`}>{m}</button>
-          ))}
+          {/* кроки — від часу, який просив клієнт; якщо він часу не обирав — від «зараз» */}
+          <span style={{ color: "var(--text-secondary)" }}>{order.scheduledTime ? `або ${order.scheduledTime} +` : "або через"}</span>
+          {READY_PRESETS.map((m) => {
+            const v = order.scheduledTime ? addMinutes(order.scheduledTime, m) : plusMinutes(m);
+            return <button key={m} type="button" className={s.readyChip} data-on={time === v || undefined} onClick={() => setTime(v)} title={`Готове о ${v}`}>{m}</button>;
+          })}
           <span style={{ color: "var(--text-secondary)" }}>хв</span>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>

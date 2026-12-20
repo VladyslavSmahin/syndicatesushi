@@ -190,35 +190,30 @@ async function onOrderButton(q: TgCallback) {
   const staffChat = process.env.TELEGRAM_CHAT_ID;
   if (!b || !staffChat || String(q.message?.chat.id) !== String(staffChat)) { await answer("Кнопка тут не працює"); return; }
   const admin = createAdminClient();
-  const { data: order } = await admin.from("orders").select("id, status, scheduled_time").eq("id", b.orderId).maybeSingle();
+  const { data: order } = await admin.from("orders").select("id, status, scheduled_time, ready_time").eq("id", b.orderId).maybeSingle();
   if (!order || !isOrderStatus(order.status)) { await answer("Замовлення не знайдено", true); return; }
   const msgId = q.message?.message_id;
   const from: OrderStatus = order.status;
 
-  if (b.kind === "back") { await setOrderKeyboard(msgId, orderKeyboard(order.id, from)); await answer(""); return; }
+  const statusKb = () => orderKeyboard(order.id, from, order.ready_time);
+  if (b.kind === "back") { await setOrderKeyboard(msgId, statusKb()); await answer(""); return; }
 
   const to: OrderStatus = b.kind === "time" ? "confirmed" : b.status;
-  if (from === to) { await answer(`Уже «${ORDER_STATUS_LABEL[to]}»`); await setOrderKeyboard(msgId, orderKeyboard(order.id, from)); return; }
+  if (from === to) { await answer(`Уже «${ORDER_STATUS_LABEL[to]}»`); await setOrderKeyboard(msgId, statusKb()); return; }
   if (!canMoveStatus(from, to)) {
     await answer(`Зараз «${ORDER_STATUS_LABEL[from]}» — назад статус не повертається`, true);
-    await setOrderKeyboard(msgId, orderKeyboard(order.id, from)); // клавіатура могла застаріти
+    await setOrderKeyboard(msgId, statusKb()); // клавіатура могла застаріти
     return;
   }
   const clientTime = hhmm(order.scheduled_time);
   // «В процесі» — спершу питаємо, на котру буде готове
   if (b.kind === "status" && to === "confirmed") {
-    await setOrderKeyboard(msgId, orderTimeKeyboard(order.id, clientTime));
+    const n = Math.min(23 * 60 + 55, Math.ceil(kyivNow().minutes / 5) * 5); // «зараз», округлене до 5 хв
+    await setOrderKeyboard(msgId, orderTimeKeyboard(order.id, clientTime, `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`));
     await answer("Коли буде готове?");
     return;
   }
-  let readyTime: string | null = null;
-  if (b.kind === "time") {
-    if (b.pick === "client") readyTime = clientTime;
-    else if (b.pick > 0) {
-      const t = Math.min(23 * 60 + 55, Math.ceil((kyivNow().minutes + b.pick) / 5) * 5); // округлюємо до 5 хв
-      readyTime = `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
-    }
-  }
+  const readyTime = b.kind === "time" ? b.time : null; // на кнопці — конкретна година
   // .eq("status", from) — якщо статус тим часом змінили на дошці, нічого не перезаписуємо
   const { data: done, error } = await admin.from("orders")
     .update({ status: to, ...(readyTime ? { ready_time: readyTime } : {}), last_actor: tgActor(q.from) }) // хто натиснув — у журнал замовлення
@@ -226,11 +221,11 @@ async function onOrderButton(q: TgCallback) {
   if (error || !done?.length) {
     if (error) console.error("[telegram] order button:", error.message);
     await answer(error ? "Не вдалося змінити статус — спробуйте в адмінці" : "Статус уже змінили — оновлюю кнопки", true);
-    const { data: now } = await admin.from("orders").select("status").eq("id", order.id).maybeSingle();
-    if (now) await setOrderKeyboard(msgId, orderKeyboard(order.id, now.status));
+    const { data: now } = await admin.from("orders").select("status, ready_time").eq("id", order.id).maybeSingle();
+    if (now) await setOrderKeyboard(msgId, orderKeyboard(order.id, now.status, now.ready_time));
     return;
   }
-  await answer(`${ORDER_STATUS_LABEL[to]}${readyTime ? ` · готове о ${readyTime}` : ""}`);
+  await answer(`${ORDER_STATUS_LABEL[to]}${readyTime ? ` · на ${readyTime}` : ""}`);
   // сповіщення клієнту + кнопки під повідомленням (номер повідомлення беремо з бази, а якщо його там немає — з самої кнопки)
   await notifyCustomerOrder(order.id, "status", msgId);
 }

@@ -25,7 +25,7 @@ export function orderEventHtml(o: OrderRow, event: OrderEvent): string | null {
   }
   if (event === "ready-time") {
     return ctx.readyTime && isActiveOrder(o.status)
-      ? `🕒 <b>Буде готове о ${ctx.readyTime}</b>\nЗамовлення на ${total} грн.${link}` : null;
+      ? `🕒 <b>Орієнтовно буде готове о ${ctx.readyTime}</b>\nЗамовлення на ${total} грн.${link}` : null;
   }
   const t = customerStatusText(o.status, ctx);
   const icon = { new: "🧾", confirmed: "👨‍🍳", ready: "🍣", done: "🙏", canceled: "✖️" }[o.status];
@@ -61,7 +61,7 @@ export async function notifyCustomerOrder(orderId: string, event: OrderEvent, st
     if (event === "status" && o) {
       // позначка під повідомленням у робочому чаті — щоб кнопки показували той самий статус, що й дошка
       const { data: m } = await createAdminClient().from("orders").select("staff_msg_id").eq("id", orderId).maybeSingle();
-      await syncOrderKeyboard(orderId, o.status, (m as { staff_msg_id?: number | null } | null)?.staff_msg_id ?? staffMsgId);
+      await syncOrderKeyboard(orderId, o.status, (m as { staff_msg_id?: number | null } | null)?.staff_msg_id ?? staffMsgId, o.ready_time);
     }
     const html = o?.tg_chat_id ? orderEventHtml(o as OrderRow, event) : null;
     if (html) telegram = await sendToClientLogged(o!.tg_chat_id as number, html, orderEventStep(o as OrderRow, event)); // крок — у тему клієнта в групі підтримки
