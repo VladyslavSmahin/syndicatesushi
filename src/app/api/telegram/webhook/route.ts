@@ -3,8 +3,10 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { esc } from "@/lib/telegram";
 import { sendToClient, supportChatId, tg } from "@/lib/telegramBot.server";
 import { orderEventHtml } from "@/lib/orderNotify.server";
-import { UUID_RE, isActiveOrder, isOrderStatus } from "@/lib/orderStatus";
-import { formatPhone } from "@/lib/phone";
+import { ORDER_STATUS_LABEL, UUID_RE, isActiveOrder, isOrderStatus } from "@/lib/orderStatus";
+import { fetchContacts } from "@/features/contacts.server";
+import { sitePhones } from "@/lib/contacts";
+import { BOT_CLIENT_COLS, forwardToTopic, renameTopic, sendToClientLogged, type BotClient } from "@/lib/telegramSupport.server";
 
 export const runtime = "nodejs";
 
@@ -26,7 +28,7 @@ interface TgMessage {
 }
 
 type Admin = ReturnType<typeof createAdminClient>;
-interface Client { chat_id: number; phone_norm: string | null; full_name: string | null; username: string | null; topic_id: number | null }
+type Client = BotClient;
 
 const WELCOME =
   "Вітаємо в <b>Sushi Syndicate</b> 🍣\n\n" +
@@ -72,7 +74,7 @@ async function upsertClient(admin: Admin, msg: TgMessage, patch: { phone_norm?: 
     ...(patch.user_id ? { user_id: patch.user_id } : {}),
   };
   const { data, error } = await admin.from("telegram_clients").upsert(row, { onConflict: "chat_id" })
-    .select("chat_id, phone_norm, full_name, username, topic_id").single();
+    .select(BOT_CLIENT_COLS).single();
   if (error) { console.error("[telegram] upsert client:", error.message); return null; }
   return data as Client;
 }
@@ -84,19 +86,20 @@ async function onPrivate(msg: TgMessage) {
   if (text.startsWith("/start")) {
     const token = text.split(/\s+/)[1] ?? "";
     if (!UUID_RE.test(token)) {
-      await upsertClient(admin, msg);
-      await sendToClient(msg.chat.id, WELCOME + HOW_TO_TRACK);
+      const c = await upsertClient(admin, msg);
+      await sendToClientLogged(msg.chat.id, WELCOME + HOW_TO_TRACK, "Клієнт натиснув Start (без замовлення)", c);
       return;
     }
     const { data: order } = await admin.from("orders")
       .select("id, status, total, delivery_type, ready_time, paid_at, track_token, tg_chat_id, phone_norm, user_id")
       .eq("track_token", token).maybeSingle();
     if (!order) {
-      await upsertClient(admin, msg);
-      await sendToClient(msg.chat.id, WELCOME + "\n\nЗамовлення за цим посиланням не знайшли — можливо, воно застаріло." + HOW_TO_TRACK);
+      const c = await upsertClient(admin, msg);
+      await sendToClientLogged(msg.chat.id, WELCOME + "\n\nЗамовлення за цим посиланням не знайшли — можливо, воно застаріло." + HOW_TO_TRACK, "Клієнт натиснув Start — замовлення за посиланням не знайдено", c);
       return;
     }
-    await upsertClient(admin, msg, { phone_norm: order.phone_norm, user_id: order.user_id });
+    const c = await upsertClient(admin, msg, { phone_norm: order.phone_norm, user_id: order.user_id });
+    if (c?.topic_id != null) await renameTopic(c); // тема могла бути створена ще без номера
     // це замовлення + інші незавершені на той самий номер — статуси підуть у цей чат
     await admin.from("orders").update({ tg_chat_id: msg.chat.id }).eq("id", order.id);
     if (order.phone_norm) {
@@ -106,7 +109,10 @@ async function onPrivate(msg: TgMessage) {
     const status = orderEventHtml({ ...order, tg_chat_id: msg.chat.id }, "status");
     const tail = isOrderStatus(order.status) && isActiveOrder(order.status)
       ? "\n\nЩойно статус зміниться — напишемо сюди." : "";
-    await sendToClient(msg.chat.id, `${WELCOME}\n\n${status ?? ""}${tail}`);
+    // з цього моменту в групі підтримки є тема клієнта, і в ній видно кроки: що бот йому надіслав
+    const label = isOrderStatus(order.status) ? ORDER_STATUS_LABEL[order.status] : order.status;
+    await sendToClientLogged(msg.chat.id, `${WELCOME}\n\n${status ?? ""}${tail}`,
+      `Клієнт натиснув Start — стежить за замовленням на ${Number(order.total)} грн, статус «${label}»`, c);
     return;
   }
 
@@ -117,56 +123,35 @@ async function onPrivate(msg: TgMessage) {
     await sendToClient(msg.chat.id, "Зараз не можемо прийняти повідомлення тут. Зателефонуйте нам, будь ласка — номер є на сайті.");
     return;
   }
-  const firstTime = client.topic_id == null;
   const delivered = await forwardToTopic(admin, client, support, msg);
   if (!delivered) {
     await sendToClient(msg.chat.id, "Не вдалося передати повідомлення. Спробуйте ще раз трохи згодом або зателефонуйте нам.");
-  } else if (firstTime) {
-    await sendToClient(msg.chat.id, "Дякуємо, повідомлення передали. Відповімо тут, у цьому чаті.");
+    return;
+  }
+  // автовідповідь — не на кожне повідомлення, а раз на розмову (не частіше ніж раз на NOTICE_EVERY_MS)
+  const { data: seen } = await admin.from("telegram_clients").select("support_notice_at").eq("chat_id", msg.chat.id).maybeSingle();
+  const last = seen?.support_notice_at ? Date.parse(seen.support_notice_at as string) : 0;
+  if (Date.now() - last < NOTICE_EVERY_MS) return;
+  if (await sendToClient(msg.chat.id, await supportNotice())) {
+    await admin.from("telegram_clients").update({ support_notice_at: new Date().toISOString() }).eq("chat_id", msg.chat.id);
   }
 }
 
-/** Назва теми клієнта: «Імʼя · 093 728 42 98» (або нік, якщо номера ще не знаємо). До 128 символів — ліміт Telegram. */
-function topicName(c: Client): string {
-  let contact = `id ${c.chat_id}`;
-  if (c.phone_norm) contact = formatPhone(c.phone_norm);
-  else if (c.username) contact = `@${c.username}`;
-  return [c.full_name || "Клієнт", contact].join(" · ").slice(0, 128);
-}
+const NOTICE_EVERY_MS = 30 * 60 * 1000; // не частіше ніж двічі на годину
 
-async function createTopic(admin: Admin, client: Client, support: string): Promise<number | null> {
-  const r = await tg<{ message_thread_id: number }>("createForumTopic", { chat_id: support, name: topicName(client) });
-  if (!r.ok) { console.error("[telegram] createForumTopic:", r.code, r.description); return null; }
-  const topicId = r.result.message_thread_id;
-  await admin.from("telegram_clients").update({ topic_id: topicId }).eq("chat_id", client.chat_id);
-  const who = [
-    `👤 <b>${esc(client.full_name || "Клієнт")}</b>`,
-    client.username ? `@${esc(client.username)}` : null,
-    client.phone_norm ? `📞 ${formatPhone(client.phone_norm)}` : "📞 номер ще невідомий (не підписувався на замовлення)",
-    "",
-    "Відповідайте в цій темі — бот перешле клієнту.",
-  ].filter((l) => l !== null).join("\n");
-  await tg("sendMessage", { chat_id: support, message_thread_id: topicId, text: who, parse_mode: "HTML" });
-  return topicId;
-}
-
-/** Пересилає повідомлення клієнта в його тему; тему створює за потреби (і заново, якщо її видалили). */
-async function forwardToTopic(admin: Admin, client: Client, support: string, msg: TgMessage): Promise<boolean> {
-  const send = (topicId: number) => tg("forwardMessage", {
-    chat_id: support, message_thread_id: topicId, from_chat_id: msg.chat.id, message_id: msg.message_id,
-  });
-  let topicId = client.topic_id ?? await createTopic(admin, client, support);
-  if (topicId == null) return false;
-  let r = await send(topicId);
-  if (!r.ok && client.topic_id != null) {
-    // тему могли видалити в групі — створюємо нову й пробуємо ще раз
-    console.error("[telegram] forward to topic:", r.code, r.description);
-    topicId = await createTopic(admin, client, support);
-    if (topicId == null) return false;
-    r = await send(topicId);
-  }
-  if (!r.ok) console.error("[telegram] forward failed:", r.code, r.description);
-  return r.ok;
+/** Автовідповідь на звернення: передали, відповімо; якщо довго — можна зателефонувати (номери з контактів сайту). */
+async function supportNotice(): Promise<string> {
+  let phones: string[] = [];
+  try { phones = sitePhones(await fetchContacts()).filter(Boolean); } catch { /* без номерів */ }
+  const call = phones.length
+    ? `Якщо питання термінове — зателефонуйте нам: <b>${phones.map(esc).join("</b>, <b>")}</b>.`
+    : "Якщо питання термінове — зателефонуйте нам, номер є на сайті.";
+  return [
+    "Дякуємо, повідомлення передали 🙌",
+    "Співробітник відповість тут, у цьому чаті, щойно зможе.",
+    "Якщо відповідь затримується — можливо, саме зараз ми готуємо замовлення для вас 🍣",
+    call,
+  ].join("\n\n");
 }
 
 /** Повідомлення співробітника в темі клієнта → копія клієнту в особистий чат. */

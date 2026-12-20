@@ -140,9 +140,20 @@ async function queryProfile(
 
 /** Оновити номер у профілі (з кошика, за згодою клієнта). Зміна номера скидає його підтвердження (тригер у БД). */
 export async function updateCustomerPhone(id: string, phone: string): Promise<boolean> {
+  return (await setCustomerPhone(id, phone)) === null;
+}
+
+/** Номер уже вказано в іншому акаунті (один номер — один акаунт; перевіряє база). */
+export const PHONE_TAKEN = "phone_taken";
+export const PHONE_TAKEN_TEXT = "Цей номер уже вказано в іншому акаунті. Увійдіть у той акаунт або вкажіть інший номер.";
+const isPhoneTaken = (e: { code?: string; message?: string }) => e.code === "23505" || /phone_taken/.test(e.message ?? "");
+
+/** Те саме, але з причиною: null — збережено, PHONE_TAKEN — номер зайнятий, інше — не вдалося. */
+export async function setCustomerPhone(id: string, phone: string): Promise<string | null> {
   const { error } = await createClient().from("customers").update({ phone }).eq("id", id);
   invalidateProfile();
-  return !error;
+  if (!error) return null;
+  return isPhoneTaken(error) ? PHONE_TAKEN : "failed";
 }
 
 /** Завантажити/замінити фото профілю (сервер обріже до 320×320). Повертає код помилки або null. */
@@ -190,17 +201,37 @@ export async function suggestTheme(text: string): Promise<string | null> {
 
 export type FriendStatus = "registered" | "ordered" | "confirmed";
 export interface ReferralFriend { name: string; status: FriendStatus; since: string | null }
-export interface MyCertificate { id: string; amount: number; minOrder: number; status: "active" | "used" | "revoked"; createdAt: string }
+export interface MyCertificate {
+  id: string; amount: number; minOrder: number; status: "active" | "used" | "revoked"; createdAt: string;
+  /** сертифікат подарував інший клієнт (а не отримано за запрошеного друга) */
+  gifted?: boolean;
+}
+/** Сертифікати змінилися (подарували) — кабінет і конверт перечитують список. */
+export const CERTS_CHANGED_EVENT = "ss-certs-changed";
+/** Відкрити вікно сертифіката (конверт справа) — напр. з картки в кабінеті. */
+export const CERT_OPEN_EVENT = "ss-cert-open";
+
+/** Подарувати сертифікат клієнту з цим номером. Повертає код помилки або null, якщо вдалося. */
+export async function giftCertificate(certId: string, phone: string): Promise<string | null> {
+  try {
+    const res = await fetch("/api/certificate/gift", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ certId, phone }) });
+    const j = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+    return j?.ok ? null : j?.error ?? "server";
+  } catch { return "network"; }
+}
 export interface MyReferral { code: string; friends: ReferralFriend[]; certificates: MyCertificate[] }
 
 /** «Приведи друга»: свій код (створюється при першому зверненні), запрошені зі статусами й сертифікати.
  *  null — міграції ще немає або не вдалося. */
 export async function fetchMyReferral(): Promise<MyReferral | null> {
   const supabase = createClient();
+  // власник — явно: адміну й редактору база віддає сертифікати всіх клієнтів, а тут потрібні лише свої
+  const uid = (await supabase.auth.getSession()).data.session?.user.id;
+  if (!uid) return null;
   const [code, friends, certs] = await Promise.all([
     supabase.rpc("customer_ref_code"),
     supabase.rpc("my_referrals"),
-    supabase.from("customer_certificates").select("id, amount, min_order, status, created_at").order("created_at", { ascending: false }),
+    supabase.from("customer_certificates").select("id, amount, min_order, status, created_at").eq("customer_id", uid).order("created_at", { ascending: false }),
   ]);
   if (code.error || !code.data) return null;
   const rows = (Array.isArray(friends.data) ? friends.data : []) as { name?: string; status?: string; since?: string | null }[];
@@ -220,10 +251,14 @@ export async function fetchMyReferral(): Promise<MyReferral | null> {
 
 /** Активні сертифікати клієнта (для кошика). Порожньо — немає або таблиці ще немає. */
 export async function fetchActiveCertificates(): Promise<MyCertificate[]> {
-  const { data, error } = await createClient().from("customer_certificates")
-    .select("id, amount, min_order, status, created_at").eq("status", "active").order("created_at");
+  const supabase = createClient();
+  // власник — явно: адміну й редактору база віддає сертифікати всіх клієнтів, і в кошику зʼявлявся чужий
+  const uid = (await supabase.auth.getSession()).data.session?.user.id;
+  if (!uid) return [];
+  const { data, error } = await supabase.from("customer_certificates")
+    .select("id, amount, min_order, status, created_at, gifted_at").eq("customer_id", uid).eq("status", "active").order("created_at");
   if (error || !data) return [];
-  return data.map((c) => ({ id: c.id, amount: Number(c.amount), minOrder: Number(c.min_order), status: "active" as const, createdAt: c.created_at }));
+  return data.map((c) => ({ id: c.id, amount: Number(c.amount), minOrder: Number(c.min_order), status: "active" as const, createdAt: c.created_at, gifted: !!c.gifted_at }));
 }
 
 /** Профіль поточного клієнта або null (не залогінений / не вдалося завантажити). */
@@ -297,7 +332,7 @@ export function useAccount() {
   const saveProfile = useCallback(async (patch: { name: string; phone: string }) => {
     if (!profile) return "no_session";
     const { error } = await supabase.from("customers").update({ name: patch.name || null, phone: patch.phone || null }).eq("id", profile.id);
-    if (error) return error.message;
+    if (error) return isPhoneTaken(error) ? PHONE_TAKEN : error.message;
     await refetch(true);
     return null;
   }, [supabase, profile, refetch]);

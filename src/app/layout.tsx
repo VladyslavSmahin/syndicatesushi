@@ -8,6 +8,7 @@ import ScrollTopButton from "@/components/ScrollTopButton";
 import NavTracker from "@/components/NavTracker";
 import PhoneRequiredModal from "@/components/PhoneRequiredModal";
 import FavoritesFab from "@/components/FavoritesFab";
+import CertificateFab from "@/components/CertificateFab";
 import RefCapture from "@/components/RefCapture";
 import { THEME_BOOT } from "@/lib/theme";
 import { SEASON_BOOT } from "@/lib/season";
@@ -89,7 +90,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: SEASON_BOOT }} />
       </head>
       <body>
-        <CartProvider><FavoritesProvider>{children}<FavoritesFab /></FavoritesProvider></CartProvider>
+        <CartProvider><FavoritesProvider>{children}<FavoritesFab /><CertificateFab /></FavoritesProvider></CartProvider>
         {/* сезонне оформлення (сніг, гірлянда) — на всіх сторінках сайту; поза сезоном і в адмінці нічого не рендерить */}
         <SeasonLayer />
         <ScrollTopButton />

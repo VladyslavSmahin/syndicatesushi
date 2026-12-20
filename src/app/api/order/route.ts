@@ -389,7 +389,11 @@ export async function POST(req: Request) {
         const patch: Record<string, string> = {};
         if (!cust.name?.trim()) patch.name = name.trim();
         if (!cust.phone?.trim()) patch.phone = phone.trim();
-        if (Object.keys(patch).length) await supabase.from("customers").update(patch).eq("id", userId);
+        if (Object.keys(patch).length) {
+          const { error: pErr } = await supabase.from("customers").update(patch).eq("id", userId);
+          // номер уже в іншому акаунті (один номер — один акаунт): імʼя зберігаємо, номер у профіль не пишемо
+          if (pErr && patch.phone && patch.name) await supabase.from("customers").update({ name: patch.name }).eq("id", userId);
+        }
       }
     } catch (e) {
       console.error("customer profile fill failed:", (e as Error).message);

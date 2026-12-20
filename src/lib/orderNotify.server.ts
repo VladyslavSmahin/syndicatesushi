@@ -2,8 +2,8 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { notifyCustomerOrderStatus } from "@/lib/push.server";
 import { esc } from "@/lib/telegram";
-import { sendToClient } from "@/lib/telegramBot.server";
-import { customerStatusText, hhmm, isActiveOrder, isOrderStatus } from "@/lib/orderStatus";
+import { sendToClientLogged } from "@/lib/telegramSupport.server";
+import { ORDER_STATUS_LABEL, customerStatusText, hhmm, isActiveOrder, isOrderStatus } from "@/lib/orderStatus";
 import { SITE_URL } from "@/lib/seo";
 
 export type OrderEvent = "status" | "ready-time" | "paid" | "received";
@@ -32,6 +32,15 @@ export function orderEventHtml(o: OrderRow, event: OrderEvent): string | null {
   return `${icon} <b>${esc(t.title)}</b>\n${esc(t.body)}${sum}${link}`;
 }
 
+/** Той самий крок одним рядком — для теми клієнта в групі підтримки. */
+function orderEventStep(o: OrderRow, event: OrderEvent): string {
+  const sum = `${Number(o.total)} грн`;
+  if (event === "paid") return `Клієнту надіслано: оплату отримано (${sum})`;
+  if (event === "ready-time") return `Клієнту надіслано: буде готове о ${hhmm(o.ready_time) ?? "—"}`;
+  if (event === "received") return `Клієнту надіслано: замовлення отримано (${sum})`;
+  return `Клієнту надіслано: статус «${isOrderStatus(o.status) ? ORDER_STATUS_LABEL[o.status] : o.status}»`;
+}
+
 /**
  * Подія замовлення → клієнту: пуш (якщо увімкнув у кабінеті; лише зміна статусу) і Telegram (якщо натиснув Start у боті).
  * Нічого не кидає: сповіщення не мають ламати роботу дошки.
@@ -48,7 +57,7 @@ export async function notifyCustomerOrder(orderId: string, event: OrderEvent): P
       .maybeSingle();
     if (error) { console.error("notifyCustomerOrder:", error.message); return { push, telegram }; }
     const html = o?.tg_chat_id ? orderEventHtml(o as OrderRow, event) : null;
-    if (html) telegram = await sendToClient(o!.tg_chat_id as number, html);
+    if (html) telegram = await sendToClientLogged(o!.tg_chat_id as number, html, orderEventStep(o as OrderRow, event)); // крок — у тему клієнта в групі підтримки
   } catch (e) {
     console.error("notifyCustomerOrder failed:", (e as Error).message);
   }

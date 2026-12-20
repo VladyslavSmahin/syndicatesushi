@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { fetchCustomerProfile, updateCustomerPhone, signOutCustomer } from "@/features/account";
+import { fetchCustomerProfile, setCustomerPhone, signOutCustomer, PHONE_TAKEN, PHONE_TAKEN_TEXT } from "@/features/account";
 import { formatPhone, isPhoneValid } from "@/lib/phone";
 import { useScrollLock } from "@/lib/scrollLock";
 
@@ -48,10 +48,10 @@ export default function PhoneRequiredModal() {
     if (!isPhoneValid(phone)) { setError("Вкажіть номер у форматі 093 728 42 98."); return; }
     setBusy(true);
     setError("");
-    const ok = await updateCustomerPhone(customerId!, phone.trim());
+    const err = await setCustomerPhone(customerId!, phone.trim());
     setBusy(false);
-    if (ok) setCustomerId(null);
-    else setError("Не вдалося зберегти. Спробуйте ще раз.");
+    if (!err) setCustomerId(null);
+    else setError(err === PHONE_TAKEN ? PHONE_TAKEN_TEXT : "Не вдалося зберегти. Спробуйте ще раз.");
   };
 
   return createPortal(

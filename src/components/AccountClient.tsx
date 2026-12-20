@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { useAccount, signOutCustomer, updatePassword, fetchMyReferral, type AccountOrder, type MyReferral, type FriendStatus } from "@/features/account";
+import { useAccount, signOutCustomer, updatePassword, fetchMyReferral, CERTS_CHANGED_EVENT, CERT_OPEN_EVENT, PHONE_TAKEN, PHONE_TAKEN_TEXT, type AccountOrder, type MyReferral, type FriendStatus } from "@/features/account";
 import { CUSTOMER_STATUS_SHORT, isActiveOrder } from "@/lib/orderStatus";
 import { refLink, REF_PERCENT, REF_MIN_TOTAL, CERT_AMOUNT, CERT_MIN_ORDER } from "@/lib/referral";
 import { MIN_PASSWORD } from "./AuthForm";
@@ -138,7 +138,12 @@ export default function AccountClient() {
 /** Блок «Запросити друга» — лише коли код є (якщо міграції ще немає або запит не вдався — блоку не видно). */
 function InviteSection({ uid }: { uid: string }) {
   const [ref, setRef] = useState<MyReferral | null | undefined>(undefined);
-  useEffect(() => { fetchMyReferral().then(setRef).catch(() => setRef(null)); }, []);
+  useEffect(() => {
+    const load = () => { fetchMyReferral().then(setRef).catch(() => setRef(null)); };
+    load();
+    window.addEventListener(CERTS_CHANGED_EVENT, load); // сертифікат подарували — оновлюємо список
+    return () => window.removeEventListener(CERTS_CHANGED_EVENT, load);
+  }, []);
   if (ref === null) return null;
   return (
     <Section title="Приведи друга" storageKey={`acc-collapse:${uid}:invite`}>
@@ -212,10 +217,10 @@ function InviteCard({ ref_: ref }: { ref_: MyReferral }) {
       {active.length > 0 && (
         <div className="inv-certs">
           {active.map((c) => (
-            <div key={c.id} className="inv-cert">
+            <button key={c.id} type="button" className="inv-cert" onClick={() => window.dispatchEvent(new CustomEvent(CERT_OPEN_EVENT, { detail: c.id }))}>
               <span className="inv-cert-amt">{c.amount} грн</span>
-              <span className="inv-cert-txt">Сертифікат · на замовлення від {c.minOrder} грн<br /><small>Увімкніть його в кошику під час оформлення</small></span>
-            </div>
+              <span className="inv-cert-txt">Сертифікат · на замовлення від {c.minOrder} грн<br /><small>Натисніть, щоб використати або подарувати</small></span>
+            </button>
           ))}
         </div>
       )}
@@ -405,7 +410,7 @@ function ProfileCard({ profile, onSave }: {
     setMsg(null);
     const err = await onSave({ name: name.trim(), phone: phone.trim() });
     setSaving(false);
-    setMsg(err ? { ok: false, text: "Не вдалося зберегти. Спробуйте ще раз." } : { ok: true, text: "Збережено" });
+    setMsg(err ? { ok: false, text: err === PHONE_TAKEN ? PHONE_TAKEN_TEXT : "Не вдалося зберегти. Спробуйте ще раз." } : { ok: true, text: "Збережено" });
   };
 
   return (
