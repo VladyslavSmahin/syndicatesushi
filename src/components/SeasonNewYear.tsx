@@ -177,6 +177,9 @@ export default function SeasonNewYear() {
     const piles = new Map<HTMLElement, Pile>();
     let puffs: Puff[] = [];
     let pileScale = 1, lastSy = window.scrollY;
+    let lite = false;          // телефон: легший режим малювання
+    let low = false;           // пристрій не встигає — ще простіше (вмикається само, див. tick)
+    let slow = 0, groundDirty = true, groundSy = -1;
     let groundH = 0, groundTop = 0, docH = 0;
     let seedUntil = 3; // до цього моменту нові замети зʼявляються вже зі снігом («він там уже лежав»): перші секунди після відкриття
     // пара сніговиків: стоять на картках і банерах; клік — розсипаються й одразу зʼявляються в іншому місці
@@ -192,9 +195,9 @@ export default function SeasonNewYear() {
       return WIRE_Y;
     };
 
-    const fit = (c: HTMLCanvasElement, ctx: CanvasRenderingContext2D, w: number, h: number) => {
-      c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const fit = (c: HTMLCanvasElement, ctx: CanvasRenderingContext2D, w: number, h: number, k = dpr) => {
+      c.width = Math.round(w * k); c.height = Math.round(h * k);
+      ctx.setTransform(k, 0, 0, k, 0, 0);
     };
 
     /** Текст, на який падає світло ламп (лише видимий: на телефоні h1 прихований). */
@@ -368,7 +371,7 @@ export default function SeasonNewYear() {
             }
             p.alpha = 0; p.drift = 0;
           }
-          p.wasCenter = center;
+          p.wasCenter = center; groundDirty = true;
         }
         const cx = b.left + b.width / 2, cy = p.top;
         if (p.tracked && dt > 0) {
@@ -385,6 +388,7 @@ export default function SeasonNewYear() {
             }
           }
           p.vx = vx; p.vy = vy;
+          if (Math.abs(vx) > 4 || Math.abs(vy) > 4) groundDirty = true;
         }
         p.cx = cx; p.cy = cy; p.tracked = true;
       }
@@ -448,14 +452,17 @@ export default function SeasonNewYear() {
       // на телефоні висота екрана «дихає» (ховається рядок адреси) — сніг і гірлянду заново не розкладаємо
       if (sameW && h === H) return;
       W = w; H = h;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
       const mobile = W < 700;
+      // Телефон: полотна на весь екран перемальовуються щокадру, тож рахуємо менше пікселів.
+      // Сніжинки й так мʼякі — їм вистачає 1:1; гірлянді й заметам — 1.5.
+      lite = mobile;
+      dpr = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2);
       pileScale = mobile ? 0.7 : 1;
       manS = mobile ? 38 : 46;
       manSprite = snowmanSprite(manS, dpr);
       wireTop = wire.getBoundingClientRect().top;
       wireH = wire.clientHeight;
-      fit(snow, sctx, W, H); fit(wire, wctx, W, wireH);
+      fit(snow, sctx, W, H, mobile ? 1 : dpr); fit(wire, wctx, W, wireH);
       groundH = H + 2 * GROUND_PAD;
       ground.style.height = `${groundH}px`;
       fit(ground, gc, W, groundH);
@@ -748,6 +755,10 @@ export default function SeasonNewYear() {
         puffs.length = n;
       }
       // полотно із заметами лежить у сторінці: ставимо його довкола екрана і малюємо в координатах сторінки
+      // Полотно із заметами прокручується разом зі сторінкою, тож між перемальовуваннями воно не відстає.
+      // На телефоні малюємо його через кадр (у спрощеному режимі — кожен третій), щокадру — лише поки їде банер.
+      if (lite && !groundDirty && frame % (low ? 3 : 2) !== 0 && Math.abs(sy - groundSy) < GROUND_PAD * 0.5) { c.restore(); c.globalAlpha = 1; return; }
+      groundDirty = false; groundSy = sy;
       groundTop = Math.max(0, Math.min(sy - GROUND_PAD, docH - groundH));
       ground.style.transform = `translateY(${groundTop}px)`;
       gc.clearRect(0, 0, W, groundH);
@@ -805,9 +816,14 @@ export default function SeasonNewYear() {
               gc.fillStyle = g;
             }
             // замет відкидає тінь на поверхню під ним — так він відділяється і від світлої кнопки, і від літер
-            gc.shadowColor = "rgba(8,14,30,0.6)"; gc.shadowBlur = small ? 3 : 6; gc.shadowOffsetY = small ? 1.2 : 2.5;
-            gc.fill();
-            gc.shadowColor = "transparent"; gc.shadowBlur = 0; gc.shadowOffsetY = 0;
+            if (lite) { // розмита тінь — найдорожча операція полотна на телефоні; замість неї тонкий темний контур
+              gc.strokeStyle = "rgba(8,14,30,0.38)"; gc.lineWidth = small ? 1.4 : 2.2; gc.stroke();
+              gc.fill();
+            } else {
+              gc.shadowColor = "rgba(8,14,30,0.6)"; gc.shadowBlur = small ? 3 : 6; gc.shadowOffsetY = small ? 1.2 : 2.5;
+              gc.fill();
+              gc.shadowColor = "transparent"; gc.shadowBlur = 0; gc.shadowOffsetY = 0;
+            }
           }
         }
         // крупинки: припорошений край і розсип довкола горбків
@@ -865,8 +881,14 @@ export default function SeasonNewYear() {
       raf = requestAnimationFrame(tick);
       const dt = Math.min(0.05, (now - last) / 1000 || 0); // після паузи вкладки — без стрибка
       last = now; t += dt; frame++;
+      // Пристрій стабільно не встигає (кадр довший за 28 мс півтори секунди поспіль) — спрощуємо назавжди до перезавантаження:
+      // удвічі менше сніжинок, гірлянда й замети перемальовуються рідше. Сюди ж потрапляє режим енергозбереження (30 кадрів/с).
+      if (!low && frame > 120) {
+        slow = dt > 0.028 ? slow + 1 : Math.max(0, slow - 2);
+        if (slow > 45) { low = lite = true; flakes = flakes.filter((_, i) => i % 2 === 0); }
+      }
       for (const b of bulbs) b.level = levelOf(b);
-      drawWire();
+      if (!low || frame % 2 === 0) drawWire();
       drawSnow(dt);
       if (frame % 3 === 0) drawLit();
     };
