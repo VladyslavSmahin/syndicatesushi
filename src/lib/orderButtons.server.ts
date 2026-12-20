@@ -15,9 +15,11 @@ export function orderKeyboard(orderId: string, status: string, readyTime?: unkno
   const cur: OrderStatus = isOrderStatus(status) ? status : "new";
   const at = hhmm(readyTime);
   if (cur === "canceled") return { inline_keyboard: [[btn("✖️ Скасовано", `os:canceled:${orderId}`)]] };
-  const row = ORDER_FLOW.filter((s) => s !== "new" && (s === cur || canMoveStatus(cur, s)))
-    .map((s) => btn((s === cur ? "✅ " : "") + ORDER_STATUS_LABEL[s] + (s === cur && s === "confirmed" && at ? ` · на ${at}` : ""), `os:${s}:${orderId}`));
-  const rows = [row];
+  // Поточний статус — окремим рядком на всю ширину: у третині рядка «В процесі · на 14:00» не вміщалося.
+  const rows = [];
+  if (cur !== "new") rows.push([btn(`✅ ${ORDER_STATUS_LABEL[cur]}${cur === "confirmed" && at ? ` · на ${at}` : ""}`, `os:${cur}:${orderId}`)]);
+  const next = ORDER_FLOW.filter((s) => s !== "new" && canMoveStatus(cur, s)).map((s) => btn(ORDER_STATUS_LABEL[s], `os:${s}:${orderId}`));
+  if (next.length) rows.push(next);
   if (canMoveStatus(cur, "canceled")) rows.push([btn("Скасувати", `os:canceled:${orderId}`)]);
   return { inline_keyboard: rows };
 }
