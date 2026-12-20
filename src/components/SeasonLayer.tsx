@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { currentSeason, previewSeason, seasonByDate, type Season } from "@/lib/season";
 import SeasonNewYear from "./SeasonNewYear";
+import SeasonDecor from "./SeasonDecor";
 
 /**
- * Сезонний декор на всіх сторінках сайту (стоїть у кореневому layout). Не показується в адмінці й на сторінці 404
+ * Сезонний декор на всіх сторінках сайту (новорічна тема — SeasonNewYear, решта — SeasonDecor) (стоїть у кореневому layout). Не показується в адмінці й на сторінці 404
  * (там власна піксельна хуртовина). Сезон визначає скрипт у <head> (lib/season) — тут лише читаємо його після монтування.
  */
 export default function SeasonLayer() {
@@ -28,5 +29,6 @@ export default function SeasonLayer() {
     setSkip(!!document.querySelector(".nf404"));
   }, [pathname, admin]);
   // key — на кожній сторінці шапка своя (висота, панель категорій): розкладаємо декор заново
-  return season === "newyear" && !admin && !skip ? <SeasonNewYear key={pathname} /> : null;
+  if (!season || admin || skip) return null;
+  return season === "newyear" ? <SeasonNewYear key={pathname} /> : <SeasonDecor key={`${season}:${pathname}`} season={season} />;
 }

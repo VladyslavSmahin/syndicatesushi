@@ -28,7 +28,8 @@ export function orderEventHtml(o: OrderRow, event: OrderEvent): string | null {
   }
   const t = customerStatusText(o.status, ctx);
   const icon = { new: "🧾", confirmed: "👨‍🍳", ready: "🍣", done: "🙏", canceled: "✖️" }[o.status];
-  const sum = event === "received" ? `\nСума: ${total} грн.` : "";
+  // сума — завжди: у клієнта може бути кілька замовлень, без неї не видно, про яке саме мова
+  const sum = event === "received" ? `\nСума: ${total} грн.` : `\nЗамовлення на ${total} грн.`;
   return `${icon} <b>${esc(t.title)}</b>\n${esc(t.body)}${sum}${link}`;
 }
 
@@ -38,7 +39,7 @@ function orderEventStep(o: OrderRow, event: OrderEvent): string {
   if (event === "paid") return `Клієнту надіслано: оплату отримано (${sum})`;
   if (event === "ready-time") return `Клієнту надіслано: буде готове о ${hhmm(o.ready_time) ?? "—"}`;
   if (event === "received") return `Клієнту надіслано: замовлення отримано (${sum})`;
-  return `Клієнту надіслано: статус «${isOrderStatus(o.status) ? ORDER_STATUS_LABEL[o.status] : o.status}»`;
+  return `Клієнту надіслано: статус «${isOrderStatus(o.status) ? ORDER_STATUS_LABEL[o.status] : o.status}» (замовлення на ${sum})`;
 }
 
 /**

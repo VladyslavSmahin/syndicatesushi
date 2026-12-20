@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useStaffRole } from "@/features/account";
-import { SEASON_LABEL, currentSeason, previewSeason, seasonByDate, type Season } from "@/lib/season";
+import { SEASONS, SEASON_DATES, SEASON_LABEL, currentSeason, previewSeason, seasonByDate, type Season } from "@/lib/season";
 
 type Choice = Season | "off" | "auto";
 
@@ -32,9 +32,9 @@ export default function SeasonPreview({ className }: { className?: string }) {
   }, [open]);
   if (role !== "admin") return null;
 
-  const options: { v: Choice; label: string }[] = [
+  const options: { v: Choice; label: string; hint?: string }[] = [
     { v: "auto", label: `За датою · ${auto ? SEASON_LABEL[auto] : "без теми"}` },
-    ...(Object.keys(SEASON_LABEL) as Season[]).map((s) => ({ v: s as Choice, label: SEASON_LABEL[s] })),
+    ...SEASONS.map((s) => ({ v: s as Choice, label: SEASON_LABEL[s], hint: SEASON_DATES[s] })),
     { v: "off", label: "Без теми" },
   ];
   const pick = (v: Choice) => {
@@ -59,6 +59,7 @@ export default function SeasonPreview({ className }: { className?: string }) {
           {options.map((o) => (
             <button key={o.v} type="button" role="menuitemradio" aria-checked={value === o.v} className="season-menu-item" onClick={() => pick(o.v)}>
               {o.label}
+              {o.hint && <small>{o.hint}</small>}
             </button>
           ))}
         </div>

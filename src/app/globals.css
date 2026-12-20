@@ -1158,8 +1158,9 @@ html.ft-visible .filter-fab { opacity: 0; pointer-events: none; }
 }
 
 /* ===== Сезон: Новий рік (5 грудня – 31 січня), data-season ставить скрипт у <head> — lib/season ===== */
-:root[data-season="newyear"] { --season-band: 50px; }
-@media (max-width: 900px) { :root[data-season="newyear"] { --season-band: 42px; } }
+/* data-season ставиться лише для відомих тем (lib/season), тож спільні правила — на будь-яке значення */
+:root[data-season] { --season-band: 50px; }
+@media (max-width: 900px) { :root[data-season] { --season-band: 42px; } }
 /* шари закріплені на екрані: під шапкою сайту (100) і вікнами, над вмістом сторінки */
 .sny { position: fixed; left: 0; width: 100%; pointer-events: none; z-index: 90; }
 /* сніг — на весь екран, іде й після прокрутки вниз */
@@ -1167,7 +1168,7 @@ html.ft-visible .filter-fab { opacity: 0; pointer-events: none; }
 /* гірлянда: одразу під шапкою (і панеллю категорій на телефоні), їде разом із нею; + запас на ореол світла */
 .sny-wire { top: calc(var(--header-h) + var(--mcat-h)); height: calc(var(--season-band) + 96px); }
 /* на час зимової теми сайт лише темний — перемикач світлої теми прихований (кнопка перегляду сезону лишається) */
-:root[data-season="newyear"] .theme-btn:not([aria-haspopup]) { display: none !important; }
+:root[data-season] .theme-btn:not([aria-haspopup]) { display: none !important; }
 /* невидима кнопка поверх намальованого сніговика (місце й розмір ставить SeasonNewYear) */
 /* замети й сніговики — у самій сторінці (прокручуються разом із нею); обгортка на всю висоту сторінки обрізає полотно */
 :root[data-season="newyear"] body { position: relative; }
@@ -1196,3 +1197,5 @@ html.ft-visible .filter-fab { opacity: 0; pointer-events: none; }
 .season-menu-item:hover { background: var(--border); }
 .season-menu-item[aria-checked="true"] { color: var(--accent); }
 .season-menu-item[aria-checked="true"]::after { content: "✓"; float: right; margin-left: 14px; }
+.season-menu-item small { display: block; margin-top: 1px; font-size: 10.5px; line-height: 1.3; color: var(--text-secondary); white-space: normal; }
+.season-menu { max-height: min(72vh, 560px); overflow-y: auto; }
