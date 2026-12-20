@@ -1,5 +1,6 @@
 import { NextResponse, after } from "next/server";
-import { sendTelegramMessage, esc } from "@/lib/telegram";
+import { sendTelegramMessageId, esc } from "@/lib/telegram";
+import { orderKeyboard } from "@/lib/orderButtons.server";
 import { notifyStaffNewOrder } from "@/lib/push.server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -480,7 +481,14 @@ export async function POST(req: Request) {
     msg = buildMsg(commentHtml, itemLines);
   }
 
-  const sent = await sendTelegramMessage(msg);
+  // під повідомленням — кнопки статусу (лише якщо замовлення є в базі: інакше міняти нічого)
+  const staffMsgId = await sendTelegramMessageId(msg, dbSaved && orderId ? { reply_markup: orderKeyboard(orderId, "new") } : {});
+  const sent = staffMsgId !== null;
+  if (staffMsgId && dbSaved && orderId) {
+    // окремим запитом: поки міграцію 20261220170000 не застосовано, колонки немає — замовлення це не ламає
+    const { error: msgErr } = await supabase.from("orders").update({ staff_msg_id: staffMsgId }).eq("id", orderId);
+    if (msgErr) console.error("order staff_msg_id:", msgErr.message);
+  }
 
   // замовлення нікуди не дійшло (ні БД, ні Telegram) — чесна помилка, клієнт НЕ очистить кошик
   if (!dbSaved && !sent) {

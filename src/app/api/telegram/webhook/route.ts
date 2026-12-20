@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { esc } from "@/lib/telegram";
 import { sendToClient, supportChatId, tg } from "@/lib/telegramBot.server";
-import { orderEventHtml } from "@/lib/orderNotify.server";
+import { notifyCustomerOrder, orderEventHtml } from "@/lib/orderNotify.server";
+import { parseOrderButton } from "@/lib/orderButtons.server";
 import { ORDER_STATUS_LABEL, UUID_RE, isActiveOrder, isOrderStatus } from "@/lib/orderStatus";
 import { fetchContacts } from "@/features/contacts.server";
 import { sitePhones } from "@/lib/contacts";
@@ -16,6 +17,7 @@ export const runtime = "nodejs";
 //  • особистий чат, /start <токен замовлення> — підписка на статус: запамʼятовуємо чат за номером із замовлення
 //  • особистий чат, будь-що інше — звернення в підтримку: пересилаємо в тему клієнта в групі підтримки
 //  • група підтримки, повідомлення в темі від людини — відповідь клієнту
+//  • робочий чат замовлень, кнопка статусу під замовленням — міняємо статус (без нових повідомлень у чат)
 
 interface TgUser { id: number; is_bot?: boolean; first_name?: string; last_name?: string; username?: string }
 interface TgMessage {
@@ -26,6 +28,8 @@ interface TgMessage {
   message_thread_id?: number;
   [k: string]: unknown;
 }
+
+interface TgCallback { id: string; from: TgUser; data?: string; message?: { message_id: number; chat: { id: number } } }
 
 type Admin = ReturnType<typeof createAdminClient>;
 type Client = BotClient;
@@ -48,10 +52,11 @@ export async function POST(req: Request) {
   if (!secret || req.headers.get("x-telegram-bot-api-secret-token") !== secret) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
-  let update: { message?: TgMessage };
+  let update: { message?: TgMessage; callback_query?: TgCallback };
   try { update = await req.json(); } catch { return NextResponse.json({ ok: true }); }
 
   try {
+    if (update.callback_query) await onOrderButton(update.callback_query);
     const msg = update.message;
     if (msg?.from && !msg.from.is_bot) {
       if (msg.chat.type === "private") await onPrivate(msg);
@@ -167,4 +172,23 @@ async function onSupportGroup(msg: TgMessage) {
       text: `⚠️ Клієнту не доставлено: ${r.description}`,
     });
   }
+}
+
+/** Кнопка статусу під замовленням у робочому чаті: міняємо статус, клієнту йде сповіщення, у чат нічого не пишемо. */
+async function onOrderButton(q: TgCallback) {
+  const answer = (text: string, alert = false) => tg("answerCallbackQuery", { callback_query_id: q.id, text, show_alert: alert });
+  const btn = parseOrderButton(q.data);
+  // кнопки діють лише в робочому чаті замовлень: переслане кудись повідомлення статус не змінить
+  const staffChat = process.env.TELEGRAM_CHAT_ID;
+  if (!btn || !staffChat || String(q.message?.chat.id) !== String(staffChat)) { await answer("Кнопка тут не працює"); return; }
+  const admin = createAdminClient();
+  const { data: order } = await admin.from("orders").select("id, status").eq("id", btn.orderId).maybeSingle();
+  if (!order) { await answer("Замовлення не знайдено", true); return; }
+  const label = ORDER_STATUS_LABEL[btn.status];
+  if (order.status === btn.status) { await answer(`Уже «${label}»`); return; }
+  const { error } = await admin.from("orders").update({ status: btn.status }).eq("id", order.id);
+  if (error) { console.error("[telegram] order button:", error.message); await answer("Не вдалося змінити статус — спробуйте в адмінці", true); return; }
+  await answer(`Статус: ${label}`);
+  // сповіщення клієнту + позначка на кнопках (усередині; номер повідомлення беремо з бази, а якщо його там немає — з самої кнопки)
+  await notifyCustomerOrder(order.id, "status", q.message?.message_id);
 }

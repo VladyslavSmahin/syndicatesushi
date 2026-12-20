@@ -5,6 +5,7 @@ import { esc } from "@/lib/telegram";
 import { sendToClientLogged } from "@/lib/telegramSupport.server";
 import { ORDER_STATUS_LABEL, customerStatusText, hhmm, isActiveOrder, isOrderStatus } from "@/lib/orderStatus";
 import { SITE_URL } from "@/lib/seo";
+import { syncOrderKeyboard } from "@/lib/orderButtons.server";
 
 export type OrderEvent = "status" | "ready-time" | "paid" | "received";
 
@@ -46,7 +47,7 @@ function orderEventStep(o: OrderRow, event: OrderEvent): string {
  * Подія замовлення → клієнту: пуш (якщо увімкнув у кабінеті; лише зміна статусу) і Telegram (якщо натиснув Start у боті).
  * Нічого не кидає: сповіщення не мають ламати роботу дошки.
  */
-export async function notifyCustomerOrder(orderId: string, event: OrderEvent): Promise<{ push: number; telegram: boolean }> {
+export async function notifyCustomerOrder(orderId: string, event: OrderEvent, staffMsgId?: number): Promise<{ push: number; telegram: boolean }> {
   let push = 0;
   let telegram = false;
   if (event === "status") push = (await notifyCustomerOrderStatus(orderId)).sent;
@@ -57,6 +58,11 @@ export async function notifyCustomerOrder(orderId: string, event: OrderEvent): P
       .eq("id", orderId)
       .maybeSingle();
     if (error) { console.error("notifyCustomerOrder:", error.message); return { push, telegram }; }
+    if (event === "status" && o) {
+      // позначка під повідомленням у робочому чаті — щоб кнопки показували той самий статус, що й дошка
+      const { data: m } = await createAdminClient().from("orders").select("staff_msg_id").eq("id", orderId).maybeSingle();
+      await syncOrderKeyboard(orderId, o.status, (m as { staff_msg_id?: number | null } | null)?.staff_msg_id ?? staffMsgId);
+    }
     const html = o?.tg_chat_id ? orderEventHtml(o as OrderRow, event) : null;
     if (html) telegram = await sendToClientLogged(o!.tg_chat_id as number, html, orderEventStep(o as OrderRow, event)); // крок — у тему клієнта в групі підтримки
   } catch (e) {
