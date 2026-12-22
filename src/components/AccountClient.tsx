@@ -16,6 +16,8 @@ import ProfileHero from "./ProfileHero";
 import ProfileBgLayer from "./ProfileBgLayer";
 import PasswordInput from "./PasswordInput";
 import ThumbImg from "./ThumbImg";
+import LoyaltyProgress from "@/components/LoyaltyProgress";
+import { LOYALTY_PUBLIC } from "@/lib/loyalty";
 import CustomerPushSettings from "./CustomerPushSettings";
 
 const card: CSSProperties = {
@@ -103,6 +105,11 @@ export default function AccountClient() {
           <Section title="Мої дані" storageKey={`acc-collapse:${profile.id}:profile`} forceOpen={!profile.phone}>
             <ProfileCard key={profile.id + (profile.phone ?? "")} profile={profile} onSave={saveProfile} />
           </Section>
+          {LOYALTY_PUBLIC && (
+            <Section title="Бонусна програма" storageKey={`acc-collapse:${profile.id}:loyalty`}>
+              <LoyaltyProgress />
+            </Section>
+          )}
           <InviteSection uid={profile.id} />
           <Section title="Статистика" storageKey={`acc-collapse:${profile.id}:stats`}>
             <div className="acc-stats">

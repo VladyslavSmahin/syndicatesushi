@@ -6,6 +6,8 @@ import { sendToClientLogged } from "@/lib/telegramSupport.server";
 import { ORDER_STATUS_LABEL, customerStatusText, hhmm, isActiveOrder, isOrderStatus } from "@/lib/orderStatus";
 import { SITE_URL } from "@/lib/seo";
 import { syncOrderKeyboard } from "@/lib/orderButtons.server";
+import { notifyLoyalty } from "@/lib/loyalty.server";
+import { LOYALTY_PUBLIC } from "@/lib/loyalty";
 
 export type OrderEvent = "status" | "ready-time" | "paid" | "received";
 
@@ -65,6 +67,7 @@ export async function notifyCustomerOrder(orderId: string, event: OrderEvent, st
     }
     const html = o?.tg_chat_id ? orderEventHtml(o as OrderRow, event) : null;
     if (html) telegram = await sendToClientLogged(o!.tg_chat_id as number, html, orderEventStep(o as OrderRow, event)); // крок — у тему клієнта в групі підтримки
+    if (LOYALTY_PUBLIC && event === "status" && o?.status === "done") await notifyLoyalty(orderId); // бонусна програма: нова нагорода — після подяки
   } catch (e) {
     console.error("notifyCustomerOrder failed:", (e as Error).message);
   }

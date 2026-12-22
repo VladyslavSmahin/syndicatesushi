@@ -3,19 +3,21 @@
 import { useEffect, useMemo, useState } from "react";
 import Modal from "@/components/admin/Modal";
 import {
-  useDbCustomers, dbCustomerOrders, dbAllClientOrders,
+  useDbCustomers, dbCustomerOrders, dbAllClientOrders, dbLoyaltyMarks,
   type DbCustomer, type OrderStatus, type ClientOrder,
 } from "@/features/admin/db";
 import s from "@/components/admin/admin.module.css";
 import { ORDER_STATUS_LABEL } from "@/lib/orderStatus";
 import { useSort, SortLabel } from "@/components/admin/useSort";
+import { loyaltyState, type LoyaltyState } from "@/lib/loyalty";
+import GiftsTab, { type GiftClient } from "./GiftsTab";
 
 const STATUS_LABEL = ORDER_STATUS_LABEL;
 const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("uk-UA", { timeZone: "Europe/Kyiv" }) : "—");
 const dateTime = (iso: string) =>
   new Date(iso).toLocaleString("uk-UA", { timeZone: "Europe/Kyiv", day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
 
-type Tab = "all" | "registered";
+type Tab = "gifts" | "all" | "registered";
 type Col = "name" | "phone" | "count" | "sum" | "last";
 
 /** Клієнт, що будь-коли замовляв: групуємо замовлення за номером телефону. */
@@ -37,12 +39,13 @@ const shortDate = (iso: string | null) =>
 export default function CustomersPage() {
   const { customers, loading: custLoading, refetch } = useDbCustomers();
   const [orders, setOrders] = useState<ClientOrder[] | null>(null);
-  const [tab, setTab] = useState<Tab>("all");
+  const [tab, setTab] = useState<Tab>("gifts");
+  const [marks, setMarks] = useState<{ given: Set<string>; staff: Set<string> } | null>(null);
   const [q, setQ] = useState("");
   const [selected, setSelected] = useState<DbCustomer | null>(null);
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
 
-  useEffect(() => { dbAllClientOrders().then(setOrders); }, []);
+  useEffect(() => { dbAllClientOrders().then(setOrders); dbLoyaltyMarks().then(setMarks); }, []);
   // ?tab=registered — перехід зі статистики одразу на «Зареєстровані»
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("tab") === "registered") setTab("registered");
@@ -67,6 +70,24 @@ export default function CustomersPage() {
     }
     return [...map.values()];
   }, [orders, customers]);
+
+  // бонусна програма: кому вже належить подарунок і ще не видано (рахуємо з виданих замовлень, найбільші суми — першими)
+  const loyalty = useMemo(() => {
+    const m = new Map<string, LoyaltyState>();
+    if (marks) for (const c of clients) m.set(c.key, loyaltyState(c.orders, marks.staff.has(c.key)));
+    return m;
+  }, [clients, marks]);
+  const giftClients = useMemo<GiftClient[]>(() => {
+    if (!marks) return [];
+    const out: GiftClient[] = [];
+    for (const c of clients) {
+      const state = loyalty.get(c.key);
+      const pending = state?.rewards.filter((r) => !marks.given.has(`${c.key}|${r.key}`)) ?? [];
+      if (state && pending.length) out.push({ key: c.key, name: c.name, phone: c.phone, state, pending });
+    }
+    return out.sort((a, b) => b.state.sum - a.state.sum);
+  }, [clients, loyalty, marks]);
+  const giftsCount = giftClients.reduce((n, c) => n + c.pending.length, 0);
 
   const needle = q.trim().toLowerCase();
   const digits = needle.replace(/\D/g, "");
@@ -99,12 +120,17 @@ export default function CustomersPage() {
     setSelected((cur) => (cur ? customers.find((c) => c.id === cur.id) ?? null : cur));
   }, [customers]);
 
-  const loading = tab === "all" ? !orders || custLoading : custLoading;
+  const loading = tab === "gifts" ? !orders || !marks : tab === "all" ? !orders || custLoading : custLoading;
+  const shownGifts = giftClients.filter((c) => match(c.name, c.key));
+  const openClient = (key: string) => {
+    const c = clients.find((x) => x.key === key);
+    if (c) { if (c.account) setSelected(c.account); else setSelectedClient(c); }
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div className={s.presetRow}>
-        {([["all", `Усі клієнти · ${clients.length}`], ["registered", `Зареєстровані · ${customers.length}`]] as const).map(([v, l]) => (
+        {([["gifts", `Подарунки · ${giftsCount}`], ["all", `Усі клієнти · ${clients.length}`], ["registered", `Зареєстровані · ${customers.length}`]] as const).map(([v, l]) => (
           <button key={v} onClick={() => setTab(v)} className={`chip square ${tab === v ? "active" : ""}`}>{l}</button>
         ))}
       </div>
@@ -114,7 +140,7 @@ export default function CustomersPage() {
         <input className={s.input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Пошук: ім'я, номер, email"
           style={{ flex: "1 1 200px", maxWidth: 360, padding: "8px 12px" }} />
         {/* на телефоні заголовків колонок немає — сортування кнопками (повторний клік — зворотний напрямок) */}
-        <div className={`${s.presetRow} ${s.mobileOnly}`}>
+        <div className={`${s.presetRow} ${s.mobileOnly}`} style={tab === "gifts" ? { display: "none" } : undefined}>
           {([["sum", "Сума"], ["count", "К-сть"], ["last", "Дата"], ["name", "Ім'я"]] as const).map(([v, l]) => (
             <button key={v} onClick={() => { allSort.toggle(v); regSort.toggle(v); }} className={`chip square ${sort.key === v ? "active" : ""}`}>
               {l}{sort.key === v ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}
@@ -124,12 +150,15 @@ export default function CustomersPage() {
       </div>
 
       <div className={s.clientList}>
-        <div className={s.clientHead}>
+        {tab === "gifts" ? null : <div className={s.clientHead}>
           {head("name", "Клієнт")}{head("phone", "Телефон")}{head("count", "Замовлень")}
           {head("sum", "Сума", { justifySelf: "end" })}{head("last", "Останнє", { justifySelf: "end" })}
-        </div>
+        </div>}
         {loading ? (
           <p className={s.hint} style={{ padding: 14, margin: 0 }}>Завантаження…</p>
+        ) : tab === "gifts" ? (
+          <GiftsTab clients={shownGifts} onOpen={openClient}
+            onGiven={(phone, key) => setMarks((m) => (m ? { ...m, given: new Set(m.given).add(`${phone}|${key}`) } : m))} />
         ) : tab === "all" ? (
           shownClients.length === 0 ? <p className={s.hint} style={{ padding: 14, margin: 0 }}>Нічого не знайдено.</p>
           : shownClients.map((c) => (
@@ -190,9 +219,22 @@ function ClientModal({ client: c, onClose }: { client: Client; onClose: () => vo
           <MiniStat num={money(c.sum)} label="Сума" />
           <MiniStat num={c.count ? money(c.sum / c.count) : "—"} label="Сер. чек" />
         </div>
+        <LoyaltyLine orders={c.orders} />
         <OrderList orders={c.orders.map((o) => ({ ...o, fromAccount: true }))} linkedAll />
       </div>
     </Modal>
+  );
+}
+
+/** Бонусна програма одним рядком: сума виданих замовлень (товари), скільки з акаунта й без реєстрації, рівень. */
+function LoyaltyLine({ orders }: { orders: { status: string; subtotal: number; createdAt: string; userId?: string | null }[] }) {
+  const st = loyaltyState(orders);
+  const level = [...st.levels].reverse().find((l) => l.reached);
+  return (
+    <p className={s.hint} style={{ margin: 0, lineHeight: 1.5 }}>
+      Бонусна програма: видано на <b style={{ color: "var(--text-primary)" }}>{money(st.sum)}</b> (з акаунта {money(st.sumAccount)}, без реєстрації {money(st.sumGuest)}).{" "}
+      {level ? `Рівень «${level.title}».` : "Рівня ще немає."} {st.next ? `До «${st.next.title}» — ${money(st.next.left)}.` : ""}
+    </p>
   );
 }
 
@@ -260,6 +302,7 @@ function CustomerModal({ customer: c, onClose }: { customer: DbCustomer; onClose
 
         <div>
           <div className={s.fieldLabel} style={{ marginBottom: 8 }}>Замовлення</div>
+          {orders && <div style={{ marginBottom: 10 }}><LoyaltyLine orders={orders.map((o) => ({ ...o, userId: o.fromAccount ? c.id : null }))} /></div>}
           {!orders ? <p className={s.hint}>Завантаження…</p> : <OrderList orders={orders} verified />}
         </div>
       </div>

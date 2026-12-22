@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useAdminAuth, type Role } from "@/features/admin/AdminAuthContext";
 import AdminSelect from "@/components/admin/AdminSelect";
+import LoyaltyStaffCard from "@/components/admin/LoyaltyStaffCard";
 import s from "@/components/admin/admin.module.css";
 
 const ROLE_OPTIONS = [{ value: "editor", label: "editor" }, { value: "admin", label: "admin" }];
@@ -146,6 +147,8 @@ export default function StaffPage() {
           {notice && <p className={s.hint} style={{ marginTop: 10, color: "var(--accent)" }}>{notice}</p>}
         </div>
       </form>
+
+      <LoyaltyStaffCard />
 
       {/* Table */}
       <div className={s.card}>

@@ -32,13 +32,15 @@ const when = (iso: string) =>
 const who = (email: string | null) => (email ? email.split("@")[0] : "адмін");
 
 const tile: React.CSSProperties = {
-  border: "1px solid var(--border)", borderRadius: 8, padding: "14px 14px 12px", background: "var(--bg-elevated)",
-  display: "flex", flexDirection: "column", gap: 6, minWidth: 0,
+  border: "1px solid var(--border)", borderRadius: 8, padding: "9px 10px 8px", background: "var(--bg-elevated)",
+  display: "flex", flexDirection: "column", gap: 3, minWidth: 0,
 };
-const grid = (min: number): React.CSSProperties => ({ display: "grid", gap: 12, gridTemplateColumns: `repeat(auto-fill, minmax(${min}px, 1fr))` });
-const label: React.CSSProperties = { fontSize: 12, letterSpacing: 1.5, textTransform: "uppercase", color: "var(--text-secondary)" };
-const big: React.CSSProperties = { fontFamily: "var(--font-display)", fontSize: 28, fontWeight: 600, lineHeight: 1.1, color: "var(--text-primary)" };
-const small: React.CSSProperties = { fontSize: 13, lineHeight: 1.45, color: "var(--text-secondary)" };
+const grid = (min: number): React.CSSProperties => ({ display: "grid", gap: 8, gridTemplateColumns: `repeat(auto-fill, minmax(${min}px, 1fr))` });
+// компактно: на телефоні плитки стають по дві в ряд, рівні й кроки — рядками, а не великими блоками
+const label: React.CSSProperties = { fontSize: 11, letterSpacing: 0.8, textTransform: "uppercase", color: "var(--text-secondary)", paddingRight: 26, lineHeight: 1.3 };
+const big: React.CSSProperties = { fontFamily: "var(--font-display)", fontSize: 19, fontWeight: 600, lineHeight: 1.15, color: "var(--text-primary)" };
+const small: React.CSSProperties = { fontSize: 12.5, lineHeight: 1.4, color: "var(--text-secondary)" };
+const rowStyle = (first: boolean): React.CSSProperties => ({ padding: "8px 0", borderTop: first ? "none" : "1px solid var(--border)" });
 
 export default function LoyaltyClient({ sections, check, uid }: { sections: LoyaltySection[]; check: number; uid: string }) {
   const supabase = useMemo(() => createClient(), []);
@@ -64,12 +66,12 @@ export default function LoyaltyClient({ sections, check, uid }: { sections: Loya
   const ctx = { byItem, uid, supabase, onChanged: refetch, check };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {loadError && <div className={s.hint} style={{ color: "#E0726A" }}>Коментарі не завантажились: {loadError}</div>}
       {sections.map((sec) => (
         <div key={sec.key} className={s.card}>
           <div className={s.cardHead}><div className={s.cardTitle}>{sec.title}</div></div>
-          <div style={{ padding: "16px 18px 18px", display: "flex", flexDirection: "column", gap: 14 }}>
+          <div style={{ padding: "10px 12px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
             {sec.note && <div style={small}>{sec.note}</div>}
             {groupByKind(sec.items).map((g) => <Group key={g[0].key} items={g} ctx={ctx} />)}
           </div>
@@ -99,7 +101,7 @@ function Group({ items, ctx }: { items: LoyaltyItem[]; ctx: Ctx }) {
       <div style={{ display: "flex", flexDirection: "column" }}>
         {items.map((it, i) => (
           <Commentable key={it.key} item={it} ctx={ctx}
-            style={{ padding: "10px 0", borderTop: i === 0 ? "none" : "1px solid var(--border)" }}>
+            style={rowStyle(i === 0)}>
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 10px" }}>
               <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>{it.title}</span>
               {it.text && <span style={small}>{it.text}</span>}
@@ -110,22 +112,28 @@ function Group({ items, ctx }: { items: LoyaltyItem[]; ctx: Ctx }) {
       </div>
     );
   }
+  if (kind === "step") {
+    return (
+      <div style={{ display: "flex", flexDirection: "column" }}>
+        {items.map((it, i) => (
+          <Commentable key={it.key} item={it} ctx={ctx} style={rowStyle(i === 0)}>
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 10px" }}>
+              <span style={{ fontWeight: 600, color: "var(--text-primary)", minWidth: 96 }}>{it.title} замовлення</span>
+              {it.text && <span style={{ ...small, color: "var(--text-primary)" }}>{it.text}</span>}
+              <Tag tag={it.tag} />
+            </div>
+          </Commentable>
+        ))}
+      </div>
+    );
+  }
   return (
-    <div style={grid(kind === "step" ? 160 : 190)}>
+    <div style={grid(138)}>
       {items.map((it) => (
         <Commentable key={it.key} item={it} ctx={ctx} style={tile}>
-          {kind === "step" ? (
-            <>
-              <span style={label}>замовлення</span>
-              <span style={big}>{it.title}</span>
-            </>
-          ) : (
-            <>
-              <span style={label}>{it.title}</span>
-              {it.value && <span style={big}>{it.value}</span>}
-              {it.bars && <Bars bars={it.bars} />}
-            </>
-          )}
+          <span style={label}>{it.title}</span>
+          {it.value && <span style={big}>{it.value}</span>}
+          {it.bars && <Bars bars={it.bars} />}
           {it.text && <span style={small}>{it.text}</span>}
           <Tag tag={it.tag} />
         </Commentable>
@@ -141,7 +149,7 @@ function Levels({ items, ctx }: { items: LoyaltyItem[]; ctx: Ctx }) {
   const pos = (a: number) => `${(Math.sqrt(a) / Math.sqrt(max)) * 100}%`;
   return (
     <>
-      <div style={{ position: "relative", height: 34, margin: "4px 10px 6px" }} aria-hidden="true">
+      <div style={{ position: "relative", height: 30, margin: "2px 10px 2px" }} aria-hidden="true">
         <div style={{ position: "absolute", left: 0, right: 0, top: 6, height: 4, borderRadius: 2, background: "linear-gradient(90deg, var(--border-light), var(--accent))" }} />
         {items.map((it) => (
           <div key={it.key} style={{ position: "absolute", left: pos(it.amount ?? 0), top: 0, transform: "translateX(-50%)", textAlign: "center" }}>
@@ -150,14 +158,18 @@ function Levels({ items, ctx }: { items: LoyaltyItem[]; ctx: Ctx }) {
           </div>
         ))}
       </div>
-      <div style={grid(190)}>
-        {items.map((it) => (
-          <Commentable key={it.key} item={it} ctx={ctx} style={tile}>
-            <span style={label}>{it.title}</span>
-            <span style={big}>{money(it.amount ?? 0)}</span>
-            <span style={{ ...small, color: "var(--text-primary)" }}>{it.text}</span>
-            <span style={small}>≈ {Math.round((it.amount ?? 0) / ctx.check)} замовлень по {money(ctx.check)}</span>
-            <Tag tag={it.tag} />
+      <div style={{ display: "flex", flexDirection: "column" }}>
+        {items.map((it, i) => (
+          <Commentable key={it.key} item={it} ctx={ctx} style={rowStyle(i === 0)}>
+            <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: "0 10px", alignItems: "baseline" }}>
+              <span style={{ minWidth: 0 }}>
+                <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>{it.title}</span>{" "}
+                <span style={{ ...small, color: "var(--text-primary)" }}>— {it.text}</span>
+              </span>
+              <span style={{ fontWeight: 700, color: "var(--text-primary)", whiteSpace: "nowrap" }}>{money(it.amount ?? 0)}</span>
+              <span style={small}>≈ {Math.round((it.amount ?? 0) / ctx.check)} замовлень <Tag tag={it.tag} /></span>
+              <span style={{ ...small, whiteSpace: "nowrap", textAlign: "right" }}>{it.staff ? `персонал ${money(it.staff)}` : ""}</span>
+            </div>
           </Commentable>
         ))}
       </div>
@@ -227,10 +239,10 @@ function Commentable({ item, ctx, style, children }: { item: LoyaltyItem; ctx: C
 
   const on = composing && !editId;
   return (
-    <div style={{ ...style, position: "relative", paddingRight: 44 }}>
+    <div style={{ ...style, position: "relative", paddingRight: style === tile ? 10 : 34 }}>
       <button type="button" className={s.iconBtn} onClick={openNew}
         aria-label={`Коментар до «${item.title}»`} title="Додати коментар" aria-expanded={on}
-        style={{ position: "absolute", top: style === tile ? 10 : 8, right: style === tile ? 10 : 0, width: 28, height: 28,
+        style={{ position: "absolute", top: style === tile ? 6 : 6, right: style === tile ? 6 : 0, width: 24, height: 24,
           ...(on ? { borderColor: "var(--accent)", color: "var(--accent)" } : {}) }}>
         <PencilIcon />
         {comments.length > 0 && (
@@ -242,7 +254,7 @@ function Commentable({ item, ctx, style, children }: { item: LoyaltyItem; ctx: C
       {children}
 
       {comments.length > 0 && (
-        <ul style={{ listStyle: "none", margin: "6px -34px 0 0", padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+        <ul style={{ listStyle: "none", margin: `6px ${style === tile ? 0 : -34}px 0 0`, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
           {comments.map((c) => (
             <li key={c.id} style={{ borderLeft: "2px solid var(--accent)", padding: "4px 0 4px 10px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--text-secondary)" }}>
@@ -261,7 +273,7 @@ function Commentable({ item, ctx, style, children }: { item: LoyaltyItem; ctx: C
       )}
 
       {composing && (
-        <div style={{ marginTop: 8, marginRight: -34, display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ marginTop: 8, marginRight: style === tile ? 0 : -34, display: "flex", flexDirection: "column", gap: 8 }}>
           <textarea className={s.input} rows={3} autoFocus maxLength={MAX} value={draft}
             placeholder="Коментар: рішення, питання, цифри…"
             onChange={(e) => setDraft(e.target.value)}

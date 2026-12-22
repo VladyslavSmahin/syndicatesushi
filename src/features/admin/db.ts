@@ -686,14 +686,14 @@ export async function dbCustomerOrders(c: Pick<DbCustomer, "id" | "phoneNorm">) 
   const filter = c.phoneNorm ? `user_id.eq.${c.id},phone_norm.eq.${c.phoneNorm}` : `user_id.eq.${c.id}`;
   const { data, error } = await supabase
     .from("orders")
-    .select("id, status, delivery_type, total, created_at, user_id, items:order_items(product_name, quantity)")
+    .select("id, status, delivery_type, total, subtotal, created_at, user_id, items:order_items(product_name, quantity)")
     .or(filter)
     .order("created_at", { ascending: false })
     .limit(200);
   if (error) console.error("customer orders:", error.message);
   return (data ?? []).map((o) => ({
     id: o.id as string, status: o.status as OrderStatus, deliveryType: o.delivery_type as "delivery" | "pickup",
-    total: Number(o.total), createdAt: o.created_at as string, fromAccount: o.user_id === c.id,
+    total: Number(o.total), subtotal: Number(o.subtotal), createdAt: o.created_at as string, fromAccount: o.user_id === c.id,
     items: ((o.items ?? []) as { product_name: string; quantity: number }[]).map((it) => `${it.product_name} ×${it.quantity}`),
   }));
 }
@@ -702,6 +702,8 @@ export async function dbCustomerOrders(c: Pick<DbCustomer, "id" | "phoneNorm">) 
 export interface ClientOrder {
   id: string; customerName: string; phone: string; phoneNorm: string | null; userId: string | null;
   status: OrderStatus; deliveryType: "delivery" | "pickup"; total: number; createdAt: string;
+  /** сума товарів без доставки — у прогрес бонусної програми */
+  subtotal: number;
   items: string[];
 }
 
@@ -712,7 +714,7 @@ export async function dbAllClientOrders(): Promise<ClientOrder[]> {
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase
       .from("orders")
-      .select("id, customer_name, phone, phone_norm, user_id, status, delivery_type, total, created_at, items:order_items(product_name, quantity)")
+      .select("id, customer_name, phone, phone_norm, user_id, status, delivery_type, total, subtotal, created_at, items:order_items(product_name, quantity)")
       .order("created_at", { ascending: false })
       .range(from, from + 999);
     if (error) { console.error("client orders:", error.message); break; }
@@ -720,7 +722,7 @@ export async function dbAllClientOrders(): Promise<ClientOrder[]> {
       out.push({
         id: o.id, customerName: o.customer_name, phone: o.phone, phoneNorm: o.phone_norm, userId: o.user_id,
         status: o.status as OrderStatus, deliveryType: o.delivery_type as "delivery" | "pickup",
-        total: Number(o.total), createdAt: o.created_at,
+        total: Number(o.total), subtotal: Number(o.subtotal), createdAt: o.created_at,
         items: ((o.items ?? []) as { product_name: string; quantity: number }[]).map((it) => `${it.product_name} ×${it.quantity}`),
       });
     }
@@ -1031,4 +1033,21 @@ export async function dbSaveSeoBlock(block: SeoBlock): Promise<string | undefine
   const { error } = await createClient().from("settings").upsert({ key: "seo_block", value: block }, { onConflict: "key" });
   if (!error) touchPublic();
   return error?.message;
+}
+
+// ---------- Бонусна програма ----------
+/** Відмітки про видані нагороди («номер|ключ») і номери персоналу — для вкладки «Подарунки». */
+export async function dbLoyaltyMarks(): Promise<{ given: Set<string>; staff: Set<string> }> {
+  const supabase = createClient();
+  const given = new Set<string>(), staff = new Set<string>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from("loyalty_rewards").select("phone_norm, key").not("given_at", "is", null).range(from, from + 999);
+    if (error) { console.error("loyalty rewards:", error.message); break; }
+    for (const r of data ?? []) given.add(`${r.phone_norm}|${r.key}`);
+    if (!data || data.length < 1000) break;
+  }
+  const { data, error } = await supabase.from("loyalty_staff").select("phone_norm");
+  if (error) console.error("loyalty staff:", error.message);
+  for (const r of data ?? []) if (r.phone_norm) staff.add(r.phone_norm as string);
+  return { given, staff };
 }

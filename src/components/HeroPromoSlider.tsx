@@ -97,6 +97,7 @@ export default function HeroPromoSlider({ onCartOpen }: { onCartOpen?: () => voi
     onCartOpen?.();
   };
   const currentProduct = productOf(current);
+  const anyProduct = banners.some((_, i) => productOf(i));
 
   return (
     <div className="hps-wrap">
@@ -147,6 +148,8 @@ export default function HeroPromoSlider({ onCartOpen }: { onCartOpen?: () => voi
           <span className="hps-buy-cta">У кошик</span>
         </button>
       )}
+      {/* банер без товару: тримаємо місце кнопки, інакше сторінка під слайдером стрибає на кожній зміні банера */}
+      {!currentProduct && anyProduct && <div className="hps-buy hps-buy-empty" aria-hidden><span className="hps-buy-cta">У кошик</span></div>}
 
       {/* стрілки й точки — під банером, щоб не закривати текст і ціну на картинці */}
       {len > 1 && (

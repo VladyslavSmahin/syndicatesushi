@@ -29,7 +29,7 @@ export const SEASON_DATES: Record<Season, string> = {
   sushiday: "18 червня",
   independence: "23–24 серпня",
   halloween: "25–31 жовтня",
-  birthday: "дату ще не задано — лише перегляд",
+  birthday: "20 червня",
 };
 
 /**
@@ -37,7 +37,7 @@ export const SEASON_DATES: Record<Season, string> = {
  * (SEASON_BOOT), тож правило одне і для першого малювання, і для решти коду.
  *   Новий рік 5.12–31.01 · День закоханих 7–14.02 · Міжнародний жіночий день 1–8.03 · Великдень (православний): 7 днів до і понеділок після ·
  *   День суші 18.06 · День Незалежності 23–24.08 · Геловін 25–31.10.
- *   День народження закладу — дати ще немає (чекаємо від власниці), за датою не вмикається.
+ *   День народження закладу 20.06.
  */
 function seasonOn(now: Date): string | null {
   var y: number, m: number, d: number;
@@ -58,6 +58,7 @@ function seasonOn(now: Date): string | null {
   var easter = Date.UTC(y, Math.floor(n / 31) - 1, (n % 31) + 1 + 13), cur = Date.UTC(y, m - 1, d);
   if (cur >= easter - 7 * 864e5 && cur <= easter + 864e5) return "easter";
   if (md === 618) return "sushiday";
+  if (md === 620) return "birthday";
   if (md === 823 || md === 824) return "independence";
   if (md >= 1025 && md <= 1031) return "halloween";
   return null;

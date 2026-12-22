@@ -417,22 +417,32 @@ export async function POST(req: Request) {
   // Рахуємо «до цього моменту включно» за created_at, а не загальну кількість —
   // щоб два одночасні замовлення не отримали однаковий номер і ювілейне не загубилось.
   let personalNo: number | null = null;
+  let monthNo: number | null = null; // яке це замовлення клієнта за календарний місяць (Київ) — для бонусів за повтори
   let siteNo: number | null = null;
   if (dbSaved && createdAt) {
     try {
       const owner = [userId && `user_id.eq.${userId}`, phoneNorm && `phone_norm.eq.${phoneNorm}`].filter(Boolean).join(",");
-      const [mine, all] = await Promise.all([
+      // початок місяця за Києвом: опівночі UTC Київ уже на 2–3 год попереду — на стільки й відступаємо
+      const [ky, km] = kyivNow(new Date(createdAt)).date.split("-").map(Number);
+      const utcMidnight = Date.UTC(ky, km - 1, 1);
+      const monthStart = new Date(utcMidnight - kyivNow(new Date(utcMidnight)).minutes * 60_000).toISOString();
+      const [mine, month, all] = await Promise.all([
         owner
           ? supabase.from("orders").select("id", { count: "exact", head: true })
               .or(owner).neq("status", "canceled").lte("created_at", createdAt)
           : null,
+        owner
+          ? supabase.from("orders").select("id", { count: "exact", head: true })
+              .or(owner).neq("status", "canceled").lte("created_at", createdAt).gte("created_at", monthStart)
+          : null,
         supabase.from("orders").select("id", { count: "exact", head: true }).lte("created_at", createdAt),
       ]);
       personalNo = mine?.count ?? null;
+      monthNo = month?.count ?? null;
       siteNo = all.count ?? null;
     } catch { /* не критично — просто без номерів */ }
   }
-  const personalLine = personalNo ? `🔢 <b>Замовлення клієнта:</b> ${personalNo === 1 ? "перше" : `№ ${personalNo}`}` : null;
+  const personalLine = personalNo ? `🔢 <b>Замовлення клієнта:</b> ${personalNo === 1 ? "перше" : monthNo ? `№ ${monthNo} цього місяця (№ ${personalNo} загалом)` : `№ ${personalNo}`}` : null;
   const jubileeLines = siteNo && siteNo % 100 === 0
     ? [`🎉🎉🎉 <b>Замовлення № ${siteNo} з сайту!</b> Вітаємо! 🥳\n`]
     : [];

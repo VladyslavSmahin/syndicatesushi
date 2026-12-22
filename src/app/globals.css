@@ -905,6 +905,7 @@ body:not(:has(.fav-fab)) .cert-fab { bottom: calc(var(--fab-bottom, 24px) + 50px
   border-radius: 999px; border: 1px solid var(--border-light); background: rgba(255,255,255,0.04);
   color: var(--text-primary); font-family: var(--font-body); font-size: 13px; cursor: pointer; transition: border-color 0.2s, background 0.2s;
 }
+.hps-buy-empty { visibility: hidden; pointer-events: none; }
 .hps-buy:hover { border-color: var(--accent); background: rgba(255,255,255,0.07); }
 .hps-buy-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hps-buy-price { flex-shrink: 0; color: var(--text-secondary); white-space: nowrap; }
