@@ -2,11 +2,13 @@
 
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import SnowBuild from "@/components/SnowBuild";
+import { snowField, type SnowBurst } from "@/lib/snow-field";
 
 // Новорічне оформлення: гірлянда теплих ламп, легкий сніг і відблиски ламп на літерах.
 // Два полотна, закріплені на екрані (position: fixed, під шапкою сайту, над вмістом), в одному циклі анімації:
 //   snow — сніг на весь екран: іде й тоді, коли сторінку прокручено вниз;
-//   ground — замети й сніговики. Це полотно НЕ закріплене на екрані, а лежить у самій сторінці й прокручується разом
+//   ground — замети. Це полотно НЕ закріплене на екрані, а лежить у самій сторінці й прокручується разом
 //            із нею (браузер рухає його сам, без затримки), тому сніг не «наздоганяє» картки під час прокрутки;
 //   wire — гірлянда (дріт, патрони, скло, ореол) одразу під шапкою, їде разом із нею.
 // Відблиск на літерах — CSS-змінна --lit на елементах [data-season-lit] (градієнти в межах тексту, див. globals.css);
@@ -16,8 +18,8 @@ import { createPortal } from "react-dom";
 // справжньому контуру — заокруглені кути, кругла кнопка, обриси літер. Замет росте від сніжинок, що на нього впали.
 // Часті слабкі пориви вітру женуть сніг уздовж поверхні, він зсипається з краю й злітає з верхівок — ці сніжинки летять
 // за вітром, падають і осідають нижче: з кнопки «Фільтри» на картку, з картки на зірочку, далі на наступний ряд.
-// Сніг ніколи не виникає з нічого: він або вже лежав (сторінку щойно відкрили, елемент був поза екраном), або його на
-// очах намітає вітром збоку (drift) — сніжинки влітають з-за краю екрана й лягають горбком.
+// Сніг ніколи не виникає з нічого: сторінку відкрили — він уже трохи лежить, а далі замети повільно ростуть самі
+// (GROW секунд до повної висоти), ніби їх намітає той сніг, що падає на тлі. Згребли сніг (SnowBuild) — наросте знову.
 // Банер, що рушив або зупинився, струшує сніг: сніжинки зберігають швидкість, яку мали до ривка (інерція).
 // Анімація зупиняється, коли вкладка прихована; prefers-reduced-motion — статична гірлянда без снігу.
 
@@ -59,14 +61,14 @@ interface Pile {
   base: Float32Array;  // наскільки поверхня в цьому стовпчику нижча за верх елемента (заокруглення, обриси літер)
   grain: Float32Array; // нерівність поверхні й окремі крупинки — свої в кожного замету
   ty: Float32Array;    // робочий буфер малювання: верхня лінія замету
-  drift: number; driftAt: number; driftDir: number; mounds: number[]; // скільки сніжинок ще має намести вітром, коли, звідки й куди (fx, ширина)
+  goal: Float32Array;  // до якої висоти замет наростає сам, px
   wasCenter: boolean;
   spill: number; alpha: number; curved: boolean;
   vx: number; vy: number; cx: number; cy: number; tracked: boolean; // рух елемента (банери) — для струшування
 }
 /** На що лягає сніг. max — найбільша висота замету (px), cw — ширина стовпчика, fill — частка елементів, засипаних одразу. */
 const SURFACES: { sel: string; kind: Kind; max: number; cw: number; fill: number }[] = [
-  { sel: ".menu-card", kind: "card", max: 13, cw: 3, fill: 0.75 },
+  { sel: ".menu-card", kind: "card", max: 13, cw: 3, fill: 1 },
   { sel: ".hps-slide", kind: "banner", max: 17, cw: 3, fill: 1 },
   { sel: ".hero-cta button, .chip.square, .search-inline, .hps-nav", kind: "btn", max: 8, cw: 2, fill: 0.7 },
   { sel: ".fav-star, .menu-card button[aria-label='Додати']", kind: "btn", max: 6, cw: 2, fill: 0.5 },
@@ -74,10 +76,10 @@ const SURFACES: { sel: string; kind: Kind; max: number; cw: number; fill: number
 ];
 /** Сніжинка, здута вітром із замету: летить за поривом, падає, осідає на іншій картці. */
 interface Puff {
-  x: number; y: number; vx: number; vy: number; r: number; a: number; age: number; from: Pile;
-  to?: Pile; tfx?: number; // сніжинку несе вітром на цю поверхню, у точку tfx (частка ширини)
-  ph?: number; // фаза завихрення: у кожної сніжинки свій шлях у потоці
+  x: number; y: number; vx: number; vy: number; r: number; a: number; age: number; from?: Pile;
+  heavy?: boolean; // грудка розбитого сніговика: падає швидко, вітер її не несе
 }
+const GROW = 75;           // за скільки секунд порожній замет наростає до повного
 const GUST_LEN = 1.8;      // скільки триває порив у одній точці, с
 const GUST_TRAVEL = 1.1;   // за скільки порив проходить екран, с
 const MAX_PUFFS = 650;
@@ -97,61 +99,7 @@ function sprite(size: number, core: number, color: string): HTMLCanvasElement {
   return c;
 }
 
-/** Розміри сніговика заввишки S: три кулі (низ, тулуб, голова) над точкою опори. */
-const manGeom = (S: number) => {
-  const r1 = S * 0.27, r2 = S * 0.2, r3 = S * 0.145;
-  const y1 = -r1 * 0.9, y2 = y1 - r1 - r2 * 0.6, y3 = y2 - r2 - r3 * 0.62;
-  return { r1, r2, r3, y1, y2, y3 };
-};
-
-/** Сніговик, намальований один раз: кулі зі світлом згори-зліва й холодною тінню, гілочки-руки, вуглинки, морква, шарф. */
-function snowmanSprite(S: number, dpr: number) {
-  const w = Math.ceil(S * 1.3), h = Math.ceil(S * 1.12);
-  const cv = document.createElement("canvas");
-  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
-  const g = cv.getContext("2d")!;
-  g.scale(dpr, dpr);
-  const cx = w / 2, yb = h - 1, { r1, r2, r3, y1, y2, y3 } = manGeom(S);
-  const ball = (y: number, r: number) => {
-    const gr = g.createRadialGradient(cx - r * 0.35, yb + y - r * 0.42, r * 0.08, cx, yb + y, r);
-    gr.addColorStop(0, "#ffffff"); gr.addColorStop(0.55, "#edf1f8"); gr.addColorStop(1, "#a5b3cb");
-    g.fillStyle = gr;
-    g.beginPath(); g.arc(cx, yb + y, r, 0, TAU); g.fill();
-  };
-  const shade = (y: number, r: number) => { // тінь від верхньої кулі на нижній
-    g.fillStyle = "rgba(58,74,108,0.32)";
-    g.beginPath(); g.ellipse(cx, yb + y + r * 0.86, r * 0.82, r * 0.26, 0, 0, TAU); g.fill();
-  };
-  const dot = (x: number, y: number, r: number) => { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); };
-  // руки-гілочки — за тулубом
-  g.strokeStyle = "#3b2a1b"; g.lineWidth = Math.max(1, S * 0.028); g.lineCap = "round";
-  g.beginPath();
-  g.moveTo(cx - r2 * 0.8, yb + y2 - r2 * 0.1); g.lineTo(cx - r2 * 2.0, yb + y2 - r2 * 0.9);
-  g.moveTo(cx - r2 * 1.55, yb + y2 - r2 * 0.6); g.lineTo(cx - r2 * 1.75, yb + y2 - r2 * 1.15);
-  g.moveTo(cx + r2 * 0.8, yb + y2 - r2 * 0.1); g.lineTo(cx + r2 * 2.05, yb + y2 - r2 * 0.7);
-  g.moveTo(cx + r2 * 1.6, yb + y2 - r2 * 0.48); g.lineTo(cx + r2 * 2.0, yb + y2 - r2 * 1.05);
-  g.stroke();
-  ball(y1, r1); shade(y2, r2); ball(y2, r2); shade(y3, r3); ball(y3, r3);
-  // шарф
-  g.fillStyle = "#8a2e2a";
-  g.beginPath(); g.ellipse(cx, yb + y3 + r3 * 0.84, r3 * 0.98, r3 * 0.3, 0, 0, TAU); g.fill();
-  g.beginPath(); g.roundRect(cx + r3 * 0.3, yb + y3 + r3 * 0.84, r3 * 0.42, r3 * 1.15, r3 * 0.12); g.fill();
-  g.fillStyle = "rgba(0,0,0,0.22)"; g.fillRect(cx + r3 * 0.3, yb + y3 + r3 * 1.55, r3 * 0.42, r3 * 0.14);
-  // вуглинки: ґудзики й очі
-  g.fillStyle = "#15110e";
-  dot(cx - r2 * 0.05, yb + y2 - r2 * 0.2, S * 0.018); dot(cx - r2 * 0.03, yb + y2 + r2 * 0.35, S * 0.018);
-  dot(cx - r3 * 0.38, yb + y3 - r3 * 0.2, S * 0.017); dot(cx + r3 * 0.28, yb + y3 - r3 * 0.2, S * 0.017);
-  // морква
-  g.fillStyle = "#e8842c";
-  g.beginPath(); g.moveTo(cx - r3 * 0.05, yb + y3 + r3 * 0.02); g.lineTo(cx + r3 * 0.98, yb + y3 + r3 * 0.22); g.lineTo(cx - r3 * 0.05, yb + y3 + r3 * 0.32); g.closePath(); g.fill();
-  return { cv, w, h };
-}
-
-interface Man { pile: Pile | null; fx: number; born: number; away: number; pos: string }
-
 export default function SeasonNewYear() {
-  const manRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const crumbleRef = useRef<(i: number) => void>(() => {});
   const snowRef = useRef<HTMLCanvasElement>(null);
   const wireRef = useRef<HTMLCanvasElement>(null);
   const groundRef = useRef<HTMLCanvasElement>(null);
@@ -182,9 +130,6 @@ export default function SeasonNewYear() {
     let slow = 0, groundDirty = true, groundSy = -1;
     let groundH = 0, groundTop = 0, docH = 0;
     let seedUntil = 3; // до цього моменту нові замети зʼявляються вже зі снігом («він там уже лежав»): перші секунди після відкриття
-    // пара сніговиків: стоять на картках і банерах; клік — розсипаються й одразу зʼявляються в іншому місці
-    const men: Man[] = [0, 1].map(() => ({ pile: null, fx: 0.5, born: 0, away: 0, pos: "" }));
-    let manS = 46, manSprite = snowmanSprite(46, 2);
     let gustAt = 4 + Math.random() * 3, gustT0 = -100, gustDir = 1, gustS = 0.6; // перший порив — невдовзі після відкриття
     const rand = mulberry(20261205);
 
@@ -291,30 +236,41 @@ export default function SeasonNewYear() {
       const wide = spec.kind === "card" || spec.kind === "banner";
       const p: Pile = {
         el, kind: spec.kind, left: 0, top: 0, w: b.width, cw, h, cap, base, grain, ty: new Float32Array(n), spill: 0, alpha: 1, curved,
-        vx: 0, vy: 0, cx: 0, cy: 0, tracked: false, drift: 0, driftAt: 0, driftDir: 1, mounds: [], wasCenter: el.dataset.pos === "center",
+        vx: 0, vy: 0, cx: 0, cy: 0, tracked: false, goal: new Float32Array(n), wasCenter: el.dataset.pos === "center",
       };
-      if (spec.kind === "banner" && !p.wasCenter) { p.alpha = 0; return p; } // бічний банер — без снігу
-      if (R() > spec.fill) return p;                                          // частина елементів чисті
-      // 1–3 горбки різної ширини, часто біля краю, між ними чисто
+      if (spec.kind === "banner" && !p.wasCenter) { p.alpha = 0; seed = false; } // бічний банер — без снігу
+      if (R() > spec.fill) return p;                                          // частина елементів майже чисті
+      // тонкий шар усюди і 1–3 горбки різної ширини, часто біля краю
+      const goal = p.goal;
+      for (let i = 0; i < n; i++) goal[i] = cap[i] * (wide ? 0.35 : 0.15);
       for (let m = 1 + ((R() * (spec.kind === "banner" ? 4 : 3)) | 0); m > 0; m--) {
-        p.mounds.push(R() < 0.4 ? (R() < 0.5 ? R() * 0.15 : 1 - R() * 0.15) : R(), ((wide ? 10 + R() * 38 : 5 + R() * 12)) / b.width);
+        const c = (R() < 0.4 ? (R() < 0.5 ? R() * 0.15 : 1 - R() * 0.15) : R()) * n;
+        const wd = (wide ? 14 + R() * 40 : 5 + R() * 12) / cw, ht = M * (0.5 + R() * 0.6);
+        for (let i = 0; i < n; i++) goal[i] = Math.min(cap[i], goal[i] + ht * Math.exp(-(((i - c) / wd) ** 2)));
       }
-      if (seed) { // сніг уже лежав
-        for (let m = 0; m < p.mounds.length; m += 2) {
-          const c = p.mounds[m] * n, wd = p.mounds[m + 1] * n, ht = M * (0.5 + R() * 0.8);
-          for (let i = 0; i < n; i++) h[i] = Math.min(cap[i], h[i] + ht * Math.exp(-(((i - c) / wd) ** 2)));
-        }
-      } else blowIn(p, 0.3);
+      // сніг уже лежав: що довше відкрита сторінка, то більше його нападало там, куди ще не дивились
+      if (seed) { const k = Math.min(1, 0.35 + t / GROW); for (let i = 0; i < n; i++) h[i] = goal[i] * k; }
       return p;
     };
 
-    /** Замовити вітер: за delay секунд збоку влетять сніжинки й ляжуть на поверхню горбками. */
-    const blowIn = (p: Pile, delay: number) => {
-      if (!p.mounds.length) return;
-      let need = 0;
-      for (let m = 1; m < p.mounds.length; m += 2) need += 10 + p.mounds[m] * p.w * 0.9;
-      p.drift = Math.round(need * (p.kind === "card" || p.kind === "banner" ? 1 : 0.6));
-      p.driftAt = t + delay; p.driftDir = Math.random() < 0.5 ? -1 : 1;
+    /** Замети повільно ростуть до своєї висоти. */
+    const growPiles = (dt: number) => {
+      for (const p of piles.values()) {
+        if (p.alpha < 0.9) continue;
+        const { h, goal } = p;
+        for (let i = 0; i < h.length; i++) if (h[i] < goal[i]) h[i] = Math.min(goal[i], h[i] + (goal[i] * dt) / GROW);
+      }
+    };
+
+    /** Згребти сніг із картки (SnowBuild котить по ній кулю): лишається тонкий слід. */
+    const take = (el: HTMLElement, x0: number, x1: number) => {
+      const p = piles.get(el);
+      if (!p) return 0;
+      const a = Math.max(0, Math.floor((Math.min(x0, x1) - p.left) / p.cw)), b = Math.min(p.h.length - 1, Math.floor((Math.max(x0, x1) - p.left) / p.cw));
+      let got = 0;
+      for (let i = a; i <= b; i++) { const d = p.h[i] * 0.88; p.h[i] -= d; got += d * p.cw; }
+      if (got > 0) groundDirty = true;
+      return got;
     };
 
     /** Елементи біля екрана, на яких лежить сніг: оновлюємо положення, нові — створюємо. */
@@ -362,14 +318,14 @@ export default function SeasonNewYear() {
         p.left = b.left; p.top = b.top + sy; p.w = b.width; p.cw = b.width / p.h.length;
         const center = p.el.dataset.pos === "center";
         if (center !== p.wasCenter) {
-          if (center) { p.alpha = 1; if (!p.mounds.length) p.mounds.push(0.2 + Math.random() * 0.6, (15 + Math.random() * 35) / b.width); blowIn(p, 1.1); } // доїде — намете
+          if (center) p.alpha = 1; // сніг наросте сам
           else { // пішов із центру: решта снігу злітає й падає там, де була
             const h = p.h;
             for (let i = 0; i < h.length; i++) {
               if (h[i] > 0.4 && Math.random() < h[i] * 0.07) puff(p, b.left + (i + 0.5) * p.cw, b.top + p.base[i] - Math.random() * h[i], p.vx * 0.4 + (Math.random() - 0.5) * 30, -Math.random() * 20);
               h[i] = 0;
             }
-            p.alpha = 0; p.drift = 0;
+            p.alpha = 0;
           }
           p.wasCenter = center; groundDirty = true;
         }
@@ -394,44 +350,23 @@ export default function SeasonNewYear() {
       }
     };
 
-    const hideMan = (i: number) => {
-      const el = manRefs.current[i];
-      if (el && men[i].pos !== "none") { el.style.display = "none"; men[i].pos = "none"; }
-    };
-    /** Нове місце для сніговика: видима картка чи банер, де над краєм є місце і немає другого сніговика. */
-    const placeMan = (i: number, vis: Pile[], sy: number, not?: Pile | null) => {
-      const m = men[i], other = men[1 - i].pile;
-      const ok = vis.filter((p) => {
-        const y = p.top - sy;
-        return (p.kind === "card" || p.kind === "banner") && p.alpha > 0.9 && p.w >= 150 && p !== not && p !== other && y > wireTop + manS + 60 && y < H - 30;
-      });
-      m.pile = ok.length ? ok[(Math.random() * ok.length) | 0] : null;
-      m.fx = 0.16 + Math.random() * 0.68; m.born = t; m.away = 0;
-    };
-    /** Сніговик розсипається: його сніг розлітається грудками й падає на все, що нижче. */
-    const crumble = (i: number, replace = true) => {
-      const m = men[i], p = m.pile;
-      if (!p) return;
-      const sy = window.scrollY, x0 = p.left + m.fx * p.w;
-      const col = Math.min(p.h.length - 1, Math.max(0, Math.floor((m.fx * p.w) / p.cw)));
-      const yb = p.top - sy + p.base[col], { r1, r2, r3, y1, y2, y3 } = manGeom(manS);
-      for (const [cy, r, cnt] of [[y1, r1, 80], [y2, r2, 50], [y3, r3, 30]] as const) {
-        for (let k = 0; k < cnt; k++) {
-          const a = Math.random() * TAU, d = Math.sqrt(Math.random()) * r, sp = 15 + Math.random() * 85;
+    /** Сніговик розбився: низ бризкає врізнобіч, верх осідає слідом; грудки падають швидко, пил висить і повільно лягає. */
+    const burst = ({ x, y, balls }: SnowBurst) => {
+      const sy = window.scrollY;
+      const tall = Math.max(1, -balls[balls.length - 1].cy), many = low ? 0.5 : 1;
+      for (const b of balls) {
+        const up = -b.cy / tall; // 0 — біля поверхні, 1 — голова
+        for (let k = Math.round(b.r * 8 * many); k > 0; k--) {
+          const a = Math.random() * TAU, d = Math.sqrt(Math.random()) * b.r, dx = Math.cos(a) * d;
+          const heavy = Math.random() < 0.55, out = (Math.random() - 0.5) * (heavy ? 190 : 130) + (dx / b.r) * 70;
           puffs.push({
-            x: x0 + Math.cos(a) * d, y: yb + cy + Math.sin(a) * d, from: p, age: 0.5,
-            vx: Math.cos(a) * sp + (Math.random() - 0.5) * 30, vy: Math.sin(a) * sp * 0.7 - 25 - Math.random() * 40,
-            r: 0.9 + Math.random() * 1.6, a: 0.7 + Math.random() * 0.3,
+            x: x + dx, y: Math.min(y - 1, y + b.cy + Math.sin(a) * d) - sy, age: 0.5, heavy,
+            vx: out * (1.25 - 0.6 * up), vy: heavy ? up * 200 - (1 - up) * Math.random() * 230 : up * 60 - Math.random() * 90,
+            r: heavy ? 1.3 + Math.random() ** 2 * 3 : 0.6 + Math.random() * 1.2, a: heavy ? 0.85 + Math.random() * 0.15 : 0.4 + Math.random() * 0.5,
           });
         }
       }
-      if (replace) {
-        const vis: Pile[] = [];
-        for (const q of piles.values()) if (q.alpha > 0.03) vis.push(q);
-        placeMan(i, vis, sy, p);
-      } else m.pile = null;
     };
-    crumbleRef.current = (i) => { if (!reduce.matches) crumble(i); };
 
     /** Сила пориву в точці x зараз, 0…1: порив іде фронтом через екран. */
     const gust = (x: number) => {
@@ -458,8 +393,6 @@ export default function SeasonNewYear() {
       lite = mobile;
       dpr = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2);
       pileScale = mobile ? 0.7 : 1;
-      manS = mobile ? 38 : 46;
-      manSprite = snowmanSprite(manS, dpr);
       wireTop = wire.getBoundingClientRect().top;
       wireH = wire.clientHeight;
       fit(snow, sctx, W, H, mobile ? 1 : dpr); fit(wire, wctx, W, wireH);
@@ -606,6 +539,7 @@ export default function SeasonNewYear() {
       const sy = window.scrollY, dScroll = Math.abs(sy - lastSy);
       lastSy = sy;
       if (frame % 20 === 0) measurePiles();
+      growPiles(dt);
       trackBanners(dt, sy);
       if (t >= gustAt) { // пориви часті, але різної сили: здебільшого слабкі, зрідка сильний
         gustT0 = t; gustDir = Math.random() < 0.5 ? -1 : 1; gustS = 0.3 + Math.random() ** 2 * 0.7; gustAt = t + 5 + Math.random() * 8;
@@ -664,7 +598,7 @@ export default function SeasonNewYear() {
             if (h[i] < 0.03) continue;
             const x = p.left + (i + 0.5) * p.cw, e = gust(x) * gustS;
             if (e < 0.02) continue;
-            const move = h[i] * Math.min(0.8, (56 / p.cw) * e * dt);
+            const move = h[i] * Math.min(0.8, (9 / p.cw) * e * dt);
             h[i] -= move;
             const j = i + d;
             let over = move;
@@ -676,76 +610,28 @@ export default function SeasonNewYear() {
               p.spill += over * p.cw;
               while (p.spill > 6) { p.spill -= 6; puff(p, x + d * 2, y0 + base[i] - Math.random() * 2, d * (25 + Math.random() * 80), 5 + Math.random() * 30); }
             }
-            const lift = Math.min(h[i], h[i] * 0.7 * e * dt);
+            const lift = Math.min(h[i], h[i] * 0.25 * e * dt);
             h[i] -= lift;
-            if (Math.random() < lift * p.cw * 0.14) puff(p, x, y0 + base[i] - h[i], d * (40 + Math.random() * 150) * gustS, -(10 + Math.random() * 60) * gustS);
+            if (Math.random() < lift * p.cw * 0.4) puff(p, x, y0 + base[i] - h[i], d * (40 + Math.random() * 150) * gustS, -(10 + Math.random() * 60) * gustS);
           }
         }
-      }
-      // --- вітер збоку намітає сніг на порожню поверхню: сніжинки влітають з-за краю екрана ---
-      for (const p of vis) {
-        if (p.drift <= 0 || t < p.driftAt || p.alpha < 0.9) continue;
-        const d = p.driftDir, y0 = p.top - sy;
-        if (!gusting) { gustT0 = t; gustDir = d; gustS = 0.4; gustAt = Math.max(gustAt, t + 5); }
-        // Хуртовина — не струмінь: сніжинки влітають нерівними жменями, розкидані по висоті й углиб за краєм екрана,
-        // з різною швидкістю, і кожну крутить власне завихрення. Частину проносить повз — вони падають де доведеться.
-        const side = () => (d > 0 ? -15 - Math.random() * 260 : W + 15 + Math.random() * 260);
-        const high = () => Math.max(wireTop + 5 + Math.random() * 60, y0 - 30 - Math.random() * 560);
-        const burst = Math.random() < 0.4 ? 0 : 1 + ((Math.random() * 4) | 0);
-        for (let k = Math.min(p.drift, burst); k > 0; k--, p.drift--) {
-          const m = 2 * ((Math.random() * (p.mounds.length / 2)) | 0);
-          const g = (Math.random() + Math.random() + Math.random() - 1.5) * 1.3; // ≈ нормальний розподіл довкола центру горбка
-          puffs.push({
-            x: side(), y: high(), from: p, age: 0.5, ph: Math.random() * TAU,
-            vx: d * (130 + Math.random() * 300), vy: -35 + Math.random() * 120, r: 0.6 + Math.random() * 1.4, a: 0.4 + Math.random() * 0.55,
-            to: p, tfx: Math.min(0.98, Math.max(0.02, p.mounds[m] + g * p.mounds[m + 1])),
-          });
-        }
-        if (burst && puffs.length < MAX_PUFFS && Math.random() < 0.7) puffs.push({
-          x: side(), y: high() + Math.random() * 160, from: p, age: 0.5, ph: Math.random() * TAU,
-          vx: d * (160 + Math.random() * 320), vy: -40 + Math.random() * 90, r: 0.5 + Math.random() * 1.1, a: 0.3 + Math.random() * 0.45,
-        });
       }
       // --- здуті сніжинки: несе вітром, тягне вниз, сідають на інші картки ---
       if (puffs.length) {
         let n = 0;
         for (const q of puffs) {
           q.age += dt;
-          if (q.to) { // сніжинку несе на замовлену поверхню: вітер підправляє її так, щоб вона впала в потрібну точку
-            const p = q.to;
-            if (!p.el.isConnected || p.alpha < 0.5) q.to = undefined;
-            else {
-              const i = Math.min(p.h.length - 1, Math.max(0, Math.floor((q.x - p.left) / p.cw)));
-              const inside = q.x >= p.left && q.x <= p.left + p.w, surf = p.top - sy + (inside ? p.base[i] - p.h[i] : 0);
-              if (inside && q.y >= surf) { deposit(p, q.x, 1.4); continue; }
-              if (q.y > surf + 30) { q.to = undefined; } // промахнулась — далі летить сама
-              else {
-                const rem = Math.max(0.06, (surf - q.y) / Math.max(50, q.vy));
-                // далеко від поверхні сніжинку несе потік із завихреннями; що ближче — то точніше вітер кладе її в горбок
-                const near = 1 - Math.min(1, Math.max(0, (surf - q.y - 25) / 170)), ph = q.ph ?? 0;
-                const tx = (Math.sin(q.y * 0.017 + t * 2.3 + ph) + Math.sin(q.x * 0.011 - t * 1.6 + ph * 1.7)) * 85;
-                const ty = (Math.cos(q.x * 0.015 + t * 2.0 + ph) + Math.sin(q.y * 0.021 + t * 3.1 + ph * 2.3)) * 55;
-                q.vx += ((p.left + q.tfx! * p.w - q.x) / rem - q.vx) * Math.min(1, (0.9 + 4.1 * near) * dt);
-                q.vy += (120 - q.vy) * 1.5 * dt;
-                q.x += (q.vx + tx * (1 - near)) * dt; q.y += (q.vy + ty * (1 - near)) * dt;
-                const size = q.r * 2.4;
-                c.globalAlpha = q.a;
-                c.drawImage(sharp, q.x - size / 2, q.y - size / 2, size, size);
-                puffs[n++] = q;
-                continue;
-              }
-            }
-          }
           const air = gusting ? gust(q.x) * gustDir * gustS * 280 : 0;
-          q.vx += (air + wind - q.vx) * 1.6 * dt;
-          q.vy += (150 - q.vy * 1.5) * dt; // сила тяжіння й опір повітря: падає не швидше ≈100 px/с
-          const eddy = q.ph === undefined ? 0 : Math.min(1, Math.abs(q.vx) / 160); // завихрення — лише в швидкому потоці
-          q.x += (q.vx + Math.sin(q.y * 0.017 + t * 2.3 + (q.ph ?? 0)) * 70 * eddy) * dt;
-          q.y += (q.vy + Math.cos(q.x * 0.015 + t * 2.0 + (q.ph ?? 0)) * 50 * eddy) * dt;
+          if (q.heavy) q.vy += 1300 * dt;
+          else {
+            q.vx += (air + wind - q.vx) * 1.6 * dt;
+            q.vy += (150 - q.vy * 1.5) * dt; // сила тяжіння й опір повітря: падає не швидше ≈100 px/с
+          }
+          q.x += q.vx * dt; q.y += q.vy * dt;
           if (q.y > H + 10 || q.x < -30 || q.x > W + 30) continue;
           if (q.vy > 0) {
             const p = landOn(q.x, q.y, q.vy * dt, q.age < 0.5 ? q.from : undefined);
-            if (p) { deposit(p, q.x, 0.6); continue; }
+            if (p) { deposit(p, q.x, q.heavy ? 0.5 + q.r * 0.35 : 0.6); continue; }
           }
           const size = q.r * 2.4;
           c.globalAlpha = q.a * Math.min(1, q.age * 8);
@@ -834,36 +720,6 @@ export default function SeasonNewYear() {
           gc.fillRect(p.left + i * cw + (gr[i] * 9) % cw, y0 + base[i] - sz * 0.6 - Math.max(0, h[i] - 0.6) * 0.5 * gr[(i * 7) % n], sz, sz * 0.8);
         }
       }
-      // --- сніговики ---
-      gc.globalAlpha = 1;
-      for (let i = 0; i < men.length; i++) {
-        const m = men[i];
-        let p = m.pile;
-        if (p && (!p.el.isConnected || p.alpha < 0.5)) { // картка зникла або банер поїхав убік — сніговик розсипається
-          if (p.el.isConnected) crumble(i, false);
-          p = m.pile = null;
-        }
-        if (!p) { if (frame % 30 === 0) placeMan(i, vis, sy); if (!m.pile) { hideMan(i); continue; } p = m.pile; }
-        const col = Math.min(p.h.length - 1, Math.max(0, Math.floor((m.fx * p.w) / p.cw)));
-        const x = p.left + m.fx * p.w, yb = p.top - sy + p.base[col] - Math.min(2.5, p.h[col]) + 1.5;
-        if (yb < wireTop + manS * 0.6 || yb > H + manS) { // прокрутили повз: трохи почекає і переїде туди, де його видно
-          m.away += dt;
-          hideMan(i);
-          if (m.away > 2.5) placeMan(i, vis, sy);
-          continue;
-        }
-        m.away = 0;
-        const u = Math.min(1, (t - m.born) / 0.5), k = 1 + 1.9 * Math.pow(u - 1, 3) + 0.9 * Math.pow(u - 1, 2); // виростає з легким «пружком»
-        const { cv, w, h } = manSprite;
-        gc.fillStyle = "rgba(0,0,0,0.3)";
-        gc.beginPath(); gc.ellipse(x, yb + 0.5, manS * 0.3 * k, 2.2 * k, 0, 0, TAU); gc.fill();
-        gc.drawImage(cv, x - (w / 2) * k, yb - (h - 1) * k, w * k, h * k);
-        const el = manRefs.current[i];
-        if (el) {
-          const pos = `translate(${Math.round(x - manS * 0.4)}px,${Math.round(yb - manS + sy)}px)`; // координати сторінки
-          if (pos !== m.pos) { if (m.pos === "none" || !m.pos) { el.style.display = "block"; el.style.width = `${Math.round(manS * 0.8)}px`; el.style.height = `${manS}px`; } el.style.transform = pos; m.pos = pos; }
-        }
-      }
       gc.restore();
       c.restore();
       c.globalAlpha = 1;
@@ -872,7 +728,6 @@ export default function SeasonNewYear() {
     const still = () => { // без анімації: гірлянда світить рівно, снігу немає
       sctx.clearRect(0, 0, W, H);
       gc.clearRect(0, 0, W, groundH);
-      hideMan(0); hideMan(1);
       for (const b of bulbs) b.level = b.base;
       drawWire(); drawLit();
     };
@@ -907,6 +762,8 @@ export default function SeasonNewYear() {
     const ro = new ResizeObserver(relayout);
     ro.observe(document.documentElement);
     window.addEventListener("resize", relayout);
+    const field = { take, burst };
+    snowField.current = field;
     const onScroll = () => { if (reduce.matches) drawLit(); }; // без анімації світло на літерах оновлюємо за прокруткою
     window.addEventListener("scroll", onScroll, { passive: true });
     document.addEventListener("visibilitychange", start);
@@ -918,6 +775,7 @@ export default function SeasonNewYear() {
       cancelAnimationFrame(raf);
       ro.disconnect();
       window.removeEventListener("resize", relayout);
+      if (snowField.current === field) snowField.current = null;
       window.removeEventListener("scroll", onScroll);
       document.removeEventListener("visibilitychange", start);
       reduce.removeEventListener("change", start);
@@ -930,14 +788,11 @@ export default function SeasonNewYear() {
     <>
       <canvas ref={snowRef} className="sny sny-snow" aria-hidden />
       <canvas ref={wireRef} className="sny sny-wire" aria-hidden />
-      {/* шар, що прокручується разом зі сторінкою: замети, сніговики й невидимі кнопки поверх них (полотно кліків не ловить) */}
+      {/* шар, що прокручується разом зі сторінкою: замети */}
       <div className="sny-ground">
         <canvas ref={groundRef} aria-hidden />
-      {[0, 1].map((i) => (
-          <button key={i} type="button" className="sny-man" ref={(el) => { manRefs.current[i] = el; }}
-            aria-label="Сніговик — натисніть, щоб розсипати" onClick={() => crumbleRef.current(i)} />
-        ))}
       </div>
+      <SnowBuild />
     </>,
     document.body,
   );
