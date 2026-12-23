@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import SnowBuild from "@/components/SnowBuild";
 
 // Новорічне оформлення: гірлянда теплих ламп, легкий сніг і відблиски ламп на літерах.
 // Два полотна, закріплені на екрані (position: fixed, під шапкою сайту, над вмістом), в одному циклі анімації:
@@ -403,7 +404,7 @@ export default function SeasonNewYear() {
       const m = men[i], other = men[1 - i].pile;
       const ok = vis.filter((p) => {
         const y = p.top - sy;
-        return (p.kind === "card" || p.kind === "banner") && p.alpha > 0.9 && p.w >= 150 && p !== not && p !== other && y > wireTop + manS + 60 && y < H - 30;
+        return (p.kind === "card" || p.kind === "banner") && p.alpha > 0.9 && p.w >= 150 && !p.el.dataset.snb && p !== not && p !== other && y > wireTop + manS + 60 && y < H - 30;
       });
       m.pile = ok.length ? ok[(Math.random() * ok.length) | 0] : null;
       m.fx = 0.16 + Math.random() * 0.68; m.born = t; m.away = 0;
@@ -938,6 +939,7 @@ export default function SeasonNewYear() {
             aria-label="Сніговик — натисніть, щоб розсипати" onClick={() => crumbleRef.current(i)} />
         ))}
       </div>
+      <SnowBuild />
     </>,
     document.body,
   );
