@@ -5,14 +5,24 @@ import { createPortal } from "react-dom";
 
 // Новорічна забавка: на картках меню зʼявляються снігові кулі, їх можна перетягувати й ставити одна на одну.
 // Три кулі — сніговик отримує моркву, шарф і капелюх; кожна наступна куля робить його вищим (до MAX).
-// Натиск на складеного сніговика розсипає його на кулі. Нічого не зберігається — лише до перезавантаження сторінки.
+// Складеного сніговика можна підняти: відпустили вище LIFT — падає й розвалюється на сніг, нижче — падає,
+// трохи пружинить і лишається стояти. Нічого не зберігається — лише до перезавантаження сторінки.
 // Шар лежить у сторінці (прокручується разом із нею), як замети в SeasonNewYear; місце кулі привʼязане до картки.
 
 const TAU = Math.PI * 2;
 const MAX = 7;          // найвищий сніговик, куль
 const TOP_MIN = 170;    // вище (під шапкою й гірляндою) кулі не зʼявляються, px від верху екрана
 
+const LIFT = 20;        // з якої висоти сніговик уже розбивається, px
+const GRAVITY = 2600;   // px/с²
+
+/** Подія «сніговик розбився»: точка удару (координати сторінки) і кулі, з яких він був складений. */
+export const SNOW_BURST = "snb-burst";
+export interface SnowBurst { x: number; y: number; balls: { r: number; cy: number }[] }
+
 interface Item { id: number; el: HTMLElement; fx: number; n: number; x: number; y: number }
+/** Сніговик у польоті: q — стиснення від удару (0 — звичайна форма). */
+interface Fall { id: number; x: number; y: number; q: number }
 
 /** Радіуси куль знизу догори й центри над точкою опори (y вгору — відʼємний). */
 function geom(n: number, R: number) {
@@ -112,13 +122,16 @@ const visibleCards = () => {
 export default function SnowBuild() {
   const [items, setItems] = useState<Item[]>([]);
   const [drag, setDrag] = useState<{ id: number; x: number; y: number } | null>(null);
+  const [fall, setFall] = useState<Fall | null>(null);
   const [R, setR] = useState(15);
   const [on, setOn] = useState(false);
   const [hint, setHint] = useState(false);
   const itemsRef = useRef<Item[]>([]);
   const idRef = useRef(1);
   const grab = useRef<{ id: number; ox: number; oy: number } | null>(null);
+  const fallRaf = useRef(0); // 0 — ніхто не падає
   itemsRef.current = items;
+  useEffect(() => () => cancelAnimationFrame(fallRaf.current), []);
 
   const place = (el: HTMLElement, fx: number) => {
     const b = el.getBoundingClientRect();
@@ -126,15 +139,10 @@ export default function SnowBuild() {
   };
   /** Вільне місце на картці: не ближче 46 px до іншої кулі чи сніговика на ній. */
   const freeFx = (el: HTMLElement, list: Item[]) => {
-    const b = el.getBoundingClientRect(), w = b.width, men: number[] = [];
-    document.querySelectorAll<HTMLElement>(".sny-man").forEach((m) => { // намальовані сніговики на цій самій картці
-      const r = m.getBoundingClientRect();
-      if (r.width && Math.abs(r.bottom - b.top) < 30) men.push(r.left + r.width / 2);
-    });
+    const w = el.getBoundingClientRect().width;
     for (let k = 0; k < 8; k++) {
       const fx = 0.16 + Math.random() * 0.56;
-      const x = b.left + fx * w;
-      if (!list.some((i) => i.el === el && Math.abs(i.fx - fx) * w < 46) && !men.some((m) => Math.abs(m - x) < 44)) return fx;
+      if (!list.some((i) => i.el === el && Math.abs(i.fx - fx) * w < 46)) return fx;
     }
     return null;
   };
@@ -166,7 +174,7 @@ export default function SnowBuild() {
       if (changed) setItems(next);
     };
     const spawn = () => {
-      if (document.hidden || grab.current) return;
+      if (document.hidden || grab.current || fallRaf.current) return;
       const list = itemsRef.current, H = window.innerHeight;
       const loose = list.filter((i) => { if (i.n !== 1) return false; const t = i.el.getBoundingClientRect().top; return t > 0 && t < H; }).length;
       if (loose >= (window.innerWidth < 700 ? 3 : 4) || list.length >= 12) return;
@@ -181,12 +189,6 @@ export default function SnowBuild() {
     ro.observe(document.documentElement);
     return () => { clearInterval(a); clearInterval(b); ro.disconnect(); };
   }, [on]);
-
-  useEffect(() => {
-    const busy = new Set(items.filter((i) => i.n > 1).map((i) => i.el));
-    document.querySelectorAll<HTMLElement>("[data-snb]").forEach((el) => { if (!busy.has(el)) delete el.dataset.snb; });
-    busy.forEach((el) => { el.dataset.snb = "1"; });
-  }, [items]);
 
   // підказка — один раз за відвідування, поки не склали першу пару
   useEffect(() => {
@@ -229,37 +231,82 @@ export default function SnowBuild() {
     setItems(list.map((i) => (i.id === id ? { ...i, el, fx: cfx, ...place(el, cfx) } : i)));
   }, [R]);
 
-  /** Сніговик розсипається на кулі — вони розкочуються по картках поруч. */
-  const crumble = (it: Item) => {
-    const cards = visibleCards();
-    if (!cards.includes(it.el)) cards.push(it.el);
-    const list = itemsRef.current.filter((i) => i.id !== it.id);
-    for (let k = 0; k < it.n; k++) {
-      const el = k === 0 ? it.el : cards[(Math.random() * cards.length) | 0];
-      const fx = freeFx(el, list) ?? (k === 0 ? it.fx : null);
-      if (fx !== null) list.push({ id: idRef.current++, el, fx, n: 1, ...place(el, fx) });
-    }
-    setItems(list);
+  /** Сніговик розвалюється в точці (x, y) на сніг: грудки й пил малює SeasonNewYear, вони осідають у замети. */
+  const crumble = (it: Item, x: number, y: number) => {
+    const { r, cy } = geom(it.n, R);
+    window.dispatchEvent(new CustomEvent<SnowBurst>(SNOW_BURST, { detail: { x, y, balls: r.map((rr, k) => ({ r: rr, cy: cy[k] })) } }));
+    setItems((cur) => cur.filter((i) => i.id !== it.id));
+  };
+
+  /** На що впаде сніговик, відпущений у точці (x, y): найближча картка під ним, але не нижче, ніж він стояв. */
+  const groundUnder = (it: Item, x: number, y: number) => {
+    let g = it.y;
+    document.querySelectorAll<HTMLElement>(".menu-card").forEach((el) => {
+      const b = el.getBoundingClientRect(), top = b.top + window.scrollY, left = b.left + window.scrollX;
+      if (b.width >= 120 && x >= left && x <= left + b.width && top >= y && top < g) g = top;
+    });
+    return g;
+  };
+
+  /** Падіння: smash — розбивається об поверхню, інакше підскакує, пружинить і стоїть далі. */
+  const letFall = (it: Item, x0: number, y0: number, smash: boolean) => {
+    const b = it.el.getBoundingClientRect(), left = b.left + window.scrollX;
+    const fx = Math.min(0.9, Math.max(0.1, (x0 - left) / b.width));
+    const x = smash ? x0 : left + fx * b.width, ground = smash ? groundUnder(it, x0, y0) : it.y;
+    let y = y0, v = 0, q = 0, qv = y0 >= ground ? 1.8 : 0, last = performance.now(); // просто торкнулись — ледь хитнеться
+    const stop = () => { fallRaf.current = 0; setFall(null); };
+    const step = (now: number) => {
+      if (!itemsRef.current.some((i) => i.id === it.id)) { stop(); return; } // картка зникла разом зі сніговиком
+      const dt = Math.min(0.032, Math.max(0, now - last) / 1000);
+      last = now;
+      if (y < ground || v < 0) { v += GRAVITY * dt; y += v * dt; }
+      if (y >= ground && v > 0) {
+        y = ground;
+        if (smash) { stop(); crumble(it, x, ground); return; }
+        qv += v * 0.011;
+        v = v > 90 ? -v * 0.38 : 0;
+      }
+      for (let k = 0; k < 4; k++) { qv += (-900 * q - 13 * qv) * (dt / 4); q += qv * (dt / 4); } // згасна пружина
+      if (y >= ground && v === 0 && Math.abs(q) < 0.003 && Math.abs(qv) < 0.08) {
+        stop();
+        setItems((cur) => cur.map((i) => (i.id === it.id ? { ...i, fx, ...place(i.el, fx) } : i)));
+        return;
+      }
+      setFall({ id: it.id, x, y, q });
+      fallRaf.current = requestAnimationFrame(step);
+    };
+    setFall({ id: it.id, x, y, q });
+    fallRaf.current = requestAnimationFrame(step);
   };
 
   const onDown = (e: RPointerEvent<HTMLButtonElement>, it: Item) => {
-    if (it.n !== 1 || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (grab.current || fallRaf.current || (e.pointerType === "mouse" && e.button !== 0)) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const px = e.clientX + window.scrollX, py = e.clientY + window.scrollY;
     grab.current = { id: it.id, ox: it.x - px, oy: it.y - py };
     setDrag({ id: it.id, x: it.x, y: it.y });
   };
+  /** Де зараз те, що тримають. Сніговика крізь картку вниз не протягнути. */
+  const heldAt = (e: RPointerEvent<HTMLButtonElement>, g: { id: number; ox: number; oy: number }) => {
+    const it = itemsRef.current.find((i) => i.id === g.id);
+    const x = e.clientX + window.scrollX + g.ox, y = e.clientY + window.scrollY + g.oy;
+    return { it, x, y: it && it.n > 1 ? Math.min(y, it.y) : y };
+  };
   const onMove = (e: RPointerEvent<HTMLButtonElement>) => {
     const g = grab.current;
     if (!g) return;
-    setDrag({ id: g.id, x: e.clientX + window.scrollX + g.ox, y: e.clientY + window.scrollY + g.oy });
+    const { x, y } = heldAt(e, g);
+    setDrag({ id: g.id, x, y });
   };
   const onUp = (e: RPointerEvent<HTMLButtonElement>, cancel = false) => {
     const g = grab.current;
     if (!g) return;
     grab.current = null;
     setDrag(null);
-    if (!cancel) drop(g.id, e.clientX + window.scrollX + g.ox, e.clientY + window.scrollY + g.oy - R * 0.7);
+    const { it, x, y } = heldAt(e, g);
+    if (!it) return;
+    if (it.n > 1) { if (cancel) letFall(it, it.x, it.y, false); else letFall(it, x, y, it.y - y > LIFT); }
+    else if (!cancel) drop(g.id, x, y - R * 0.7);
   };
   /** З клавіатури: куля стає на найближчу іншу кулю чи сніговика. */
   const stackNearest = (it: Item) => {
@@ -276,16 +323,16 @@ export default function SnowBuild() {
   return createPortal(
     <div className="snb">
       {items.map((it) => {
-        const d = drag?.id === it.id ? drag : null, { w, h } = box(it.n, R);
-        const bw = Math.max(40, w), x = (d?.x ?? it.x) - bw / 2, y = (d?.y ?? it.y) - h + 2;
+        const d = drag?.id === it.id ? drag : null, f = fall?.id === it.id ? fall : null, { w, h } = box(it.n, R);
+        const bw = Math.max(40, w), x = (d ?? f ?? it).x - bw / 2, y = (d ?? f ?? it).y - h + 2;
+        const squash = f ? ` scale(${(1 + f.q * 0.6).toFixed(3)},${(1 - f.q).toFixed(3)})` : "";
         return (
           <button key={it.id} type="button"
-            className={`snb-item${it.n === 1 ? " ball" : ""}${d ? " drag" : ""}`}
-            style={{ width: bw, height: h + 10, transform: `translate(${Math.round(x)}px,${Math.round(y)}px)` }}
-            aria-label={it.n === 1 ? "Снігова куля — перетягніть на іншу, щоб скласти сніговика" : it.n < 3 ? `Вежа з ${it.n} куль — натисніть, щоб розсипати` : "Сніговик — натисніть, щоб розсипати"}
+            className={`snb-item${d ? " drag" : f ? " fall" : ""}`}
+            style={{ width: bw, height: h + 10, transformOrigin: `50% ${h - 2}px`, transform: `translate(${Math.round(x)}px,${Math.round(y)}px)${squash}` }}
+            aria-label={it.n === 1 ? "Снігова куля — перетягніть на іншу, щоб скласти сніговика" : it.n < 3 ? `Вежа з ${it.n} куль — підніміть і відпустіть, щоб розсипати` : "Сніговик — підніміть і відпустіть, щоб розсипати"}
             onPointerDown={(e) => onDown(e, it)} onPointerMove={onMove} onPointerUp={(e) => onUp(e)} onPointerCancel={(e) => onUp(e, true)}
-            onClick={() => { if (it.n > 1) crumble(it); }}
-            onKeyDown={(e) => { if (it.n === 1 && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); stackNearest(it); } }}>
+            onKeyDown={(e) => { if (e.key !== "Enter" && e.key !== " ") return; e.preventDefault(); if (it.n === 1) stackNearest(it); else if (!fallRaf.current) crumble(it, it.x, it.y); }}>
             <span key={it.n} className="snb-pop"><Figure n={it.n} R={R} /></span>
           </button>
         );

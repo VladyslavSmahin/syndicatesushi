@@ -1170,18 +1170,17 @@ html.ft-visible .filter-fab { opacity: 0; pointer-events: none; }
 .sny-wire { top: calc(var(--header-h) + var(--mcat-h)); height: calc(var(--season-band) + 96px); }
 /* на час зимової теми сайт лише темний — перемикач світлої теми прихований (кнопка перегляду сезону лишається) */
 :root[data-season] .theme-btn:not([aria-haspopup]) { display: none !important; }
-/* невидима кнопка поверх намальованого сніговика (місце й розмір ставить SeasonNewYear) */
-/* замети й сніговики — у самій сторінці (прокручуються разом із нею); обгортка на всю висоту сторінки обрізає полотно */
+/* замети — у самій сторінці (прокручуються разом із нею); обгортка на всю висоту сторінки обрізає полотно */
 :root[data-season="newyear"] body { position: relative; }
 .sny-ground { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 89; } /* під гірляндою (90): картка заїжджає під лампи разом зі снігом */
 .sny-ground canvas { position: absolute; left: 0; top: 0; width: 100%; will-change: transform; }
-.sny-man { position: absolute; left: 0; top: 0; pointer-events: auto; display: none; padding: 0; border: 0; background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 /* снігові кулі, з яких складають сніговика (SnowBuild): шар у сторінці, ловлять дотик лише самі кулі */
 .snb { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 89; }
 .snb-item { position: absolute; left: 0; top: 0; pointer-events: auto; padding: 0; border: 0; background: transparent; cursor: pointer;
   display: flex; align-items: flex-start; justify-content: center; -webkit-tap-highlight-color: transparent;
   transition: transform 0.38s cubic-bezier(.3,1.25,.5,1); }
-.snb-item.ball { cursor: grab; touch-action: none; }
+.snb-item { cursor: grab; touch-action: none; }
+.snb-item.fall { transition: none; z-index: 2; } /* падіння рахує SnowBuild покадрово */
 .snb-item.drag { cursor: grabbing; transition: none; z-index: 2; filter: drop-shadow(0 8px 10px rgba(0,0,0,0.45)); }
 .snb-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
 .snb-pop { display: block; transform-origin: 50% 100%; animation: snb-pop 0.42s cubic-bezier(.3,1.5,.5,1) both; }
@@ -1191,7 +1190,6 @@ html.ft-visible .filter-fab { opacity: 0; pointer-events: none; }
   background: rgba(16,14,12,0.92); border: 1px solid var(--border-light); color: var(--text-primary);
   font-family: var(--font-body); font-size: 12px; line-height: 1.35; animation: snb-fade 0.3s ease both; } /* лише прозорість: transform зайнятий положенням */
 @keyframes snb-fade { from { opacity: 0; } to { opacity: 1; } }
-.sny-man:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
 /* відблиск ламп на літерах: --lit (градієнти від кожної лампи) пише SeasonNewYear; під ним — сам колір тексту, трохи тьмяніший донизу */
 :root[data-season="newyear"] [data-season-lit] {
   background-image: var(--lit, none), linear-gradient(180deg, currentColor 30%, color-mix(in srgb, currentColor 80%, #4d463d) 100%);
