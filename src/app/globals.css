@@ -1176,11 +1176,13 @@ html.ft-visible .filter-fab { opacity: 0; pointer-events: none; }
 .sny-ground canvas { position: absolute; left: 0; top: 0; width: 100%; will-change: transform; }
 /* снігові кулі, з яких складають сніговика (SnowBuild): шар у сторінці, ловлять дотик лише самі кулі */
 .snb { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 89; }
-.snb-item { position: absolute; left: 0; top: 0; pointer-events: auto; padding: 0; border: 0; background: transparent; cursor: pointer;
-  display: flex; align-items: flex-start; justify-content: center; -webkit-tap-highlight-color: transparent;
+/* смуга вздовж снігу на картці: провели пальцем убік — котиться куля; вертикальний рух і далі прокручує сторінку */
+.snb-strip { position: absolute; left: 0; top: 0; height: 34px; pointer-events: auto; cursor: grab; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+.snb-item { position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: auto; padding: 0 0 10px; border: 0; background: transparent; cursor: pointer;
+  display: flex; align-items: flex-end; justify-content: center; -webkit-tap-highlight-color: transparent;
   transition: transform 0.38s cubic-bezier(.3,1.25,.5,1); }
 .snb-item { cursor: grab; touch-action: none; }
-.snb-item.fall { transition: none; z-index: 2; } /* падіння рахує SnowBuild покадрово */
+.snb-item.fall { transition: none; z-index: 2; } /* падіння й кочення рахує SnowBuild покадрово */
 .snb-item.drag { cursor: grabbing; transition: none; z-index: 2; filter: drop-shadow(0 8px 10px rgba(0,0,0,0.45)); }
 .snb-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
 .snb-pop { display: block; transform-origin: 50% 100%; animation: snb-pop 0.42s cubic-bezier(.3,1.5,.5,1) both; }
