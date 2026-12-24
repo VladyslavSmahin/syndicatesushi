@@ -7,6 +7,7 @@
 import { DEFAULT_TIKTOK, type TikTokBlock } from "@/lib/tiktok";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { promoStateKey, withPromoPrices } from "@/lib/promoPrice";
+import { sortSetsByPrice } from "@/lib/sortSets";
 import type { Product, Promo, Banner, NavCategory } from "@/lib/types";
 import { DEFAULT_DELIVERY, type DeliverySettings } from "@/lib/delivery";
 import { GLOSSARY_DEFAULTS, type Glossary } from "@/lib/glossary";
@@ -77,7 +78,7 @@ export function PublicDataProvider({ value, children }: { value: PublicData; chi
     return () => clearInterval(id);
   }, [all]);
   const live = useMemo(
-    () => ({ ...value, catalog: withPromoPrices(raw, new Date()), extraProducts: extra?.length ? withPromoPrices(extra, new Date()) : extra }),
+    () => ({ ...value, catalog: sortSetsByPrice(withPromoPrices(raw, new Date())), extraProducts: extra?.length ? withPromoPrices(extra, new Date()) : extra }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- promoKey: перерахунок, коли змінився набір діючих акцій
     [value, raw, extra, promoKey]
   );

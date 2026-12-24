@@ -5,7 +5,7 @@
 
 export const KYIV_TZ = "Europe/Kyiv";
 
-export const PICKUP_DAYS_AHEAD = 7; // на скільки днів наперед можна замовити (включно з сьогодні)
+export const PICKUP_DAYS_AHEAD = 7; // на скільки днів наперед можна замовити: сьогодні + 7 (той самий день наступного тижня — включно)
 export const PICKUP_STEP_MIN = 15;  // крок часу
 export const PICKUP_LEAD_MIN = 30;  // мінімальний запас часу на приготування
 
@@ -71,7 +71,7 @@ export interface DayOption { value: string; label: string; }
  *  Сьогодні після закриття не пропонуємо (навіть «по готовності»). */
 export function dayOptions(hours: string, now = kyivNow()): DayOption[] {
   const out: DayOption[] = [];
-  for (let i = 0; i < PICKUP_DAYS_AHEAD; i++) {
+  for (let i = 0; i <= PICKUP_DAYS_AHEAD; i++) {
     const value = addDays(now.date, i);
     if (!timeSlots(value, hours, now).length) continue;
     const label = i === 0 ? "Сьогодні" : i === 1 ? "Завтра" : weekdayLabel(value);
