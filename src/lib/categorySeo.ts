@@ -16,6 +16,9 @@ export interface CategorySeo {
   text: string[];
 }
 
+/** Slug категорії «Сети» в БД. */
+export const SETS_CATEGORY = "сети";
+
 export const CATEGORY_SEO: Record<string, CategorySeo> = {
   сети: {
     path: "sety",
