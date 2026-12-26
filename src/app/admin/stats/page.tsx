@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useDbCustomers, dbStatsOrders, dbFirstOrderAt, type StatsOrder } from "@/features/admin/db";
 import { useIsMobile } from "@/features/useIsMobile";
@@ -11,7 +11,9 @@ import RangeCalendar from "@/components/admin/RangeCalendar";
 
 // Статистика сайту: користувачі + замовлення за обраний період (дні — за київським часом).
 
-type Metric = "count" | "revenue";
+type Metric = "count" | "revenue" | "median";
+/** Стовпчик графіка: день або місяць. median — медіанний чек (рахуємо лише в блоці по місяцях). */
+interface Bucket { day: string; count: number; revenue: number; median?: number }
 
 const kyivDay = (iso: string) => kyivNow(new Date(iso)).date;
 const dayLabel = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
@@ -19,6 +21,10 @@ const money = (n: number) => `${Math.round(n).toLocaleString("uk-UA")} грн`;
 
 const MONTHS = ["січ", "лют", "бер", "кві", "тра", "чер", "лип", "сер", "вер", "жов", "лис", "гру"];
 const monthLabel = (ym: string) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(2, 4)}`;
+const nextMonth = (ym: string) => {
+  const [y, m] = ym.split("-").map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+};
 /** Довгий період (напр. «Весь час») — групуємо по місяцях, інакше стовпчики стають нечитабельні. */
 const BY_MONTH_FROM_DAYS = 62;
 
@@ -74,10 +80,8 @@ function computeStats(orders: StatsOrder[], from: string, to: string) {
     if (n > BY_MONTH_FROM_DAYS) { byMonth = true; break; }
   }
   if (byMonth) {
-    for (let ym = from.slice(0, 7); ym <= to.slice(0, 7); ) {
+    for (let ym = from.slice(0, 7); ym <= to.slice(0, 7); ym = nextMonth(ym)) {
       days.push({ day: ym, count: 0, revenue: 0 });
-      const [y, m] = ym.split("-").map(Number);
-      ym = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
     }
   } else {
     for (let d = from; d <= to; d = addDays(d, 1)) days.push({ day: d, count: 0, revenue: 0 });
@@ -111,6 +115,26 @@ function computeStats(orders: StatsOrder[], from: string, to: string) {
   };
 }
 
+/** Медіана: половина значень менша, половина більша; за парної кількості — середнє двох середніх. */
+function median(values: number[]): number {
+  if (!values.length) return 0;
+  const v = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(v.length / 2);
+  return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
+}
+
+/** Продажі по календарних місяцях від from до to (без скасованих), усі місяці — навіть без замовлень. */
+function computeMonths(orders: StatsOrder[], from: string, to: string): Required<Bucket>[] {
+  const totals = new Map<string, number[]>();
+  for (let ym = from.slice(0, 7); ym <= to.slice(0, 7); ym = nextMonth(ym)) totals.set(ym, []);
+  for (const o of orders) {
+    if (o.status !== "canceled") totals.get(kyivDay(o.createdAt).slice(0, 7))?.push(o.total);
+  }
+  return [...totals].map(([day, list]) => ({
+    day, count: list.length, revenue: list.reduce((sum, n) => sum + n, 0), median: median(list),
+  }));
+}
+
 /** Вибір періоду всередині блоку: Тиждень / Місяць / Рік / Весь час + 📅 свої дати. */
 function PeriodPicker({ value, onChange, today, firstDay }: {
   value: Period; onChange: (p: Period) => void; today: string; firstDay: string | null;
@@ -139,7 +163,10 @@ function PeriodPicker({ value, onChange, today, firstDay }: {
 export default function StatsPage() {
   const [today, setToday] = useState("");
   const [firstDay, setFirstDay] = useState<string | null>(null);
-  useEffect(() => { dbFirstOrderAt().then((iso) => setFirstDay(iso ? kyivDay(iso) : null)); }, []);
+  const [firstDayLoaded, setFirstDayLoaded] = useState(false);
+  useEffect(() => {
+    dbFirstOrderAt().then((iso) => { setFirstDay(iso ? kyivDay(iso) : null); setFirstDayLoaded(true); });
+  }, []);
   // дати — лише на клієнті (гідрація) і за київським часом
   useEffect(() => { setToday(kyivNow().date); }, []);
   if (!today) return null;
@@ -147,6 +174,7 @@ export default function StatsPage() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "clamp(12px, 3vw, 20px)" }}>
       <TopBlock {...blockProps} />
+      <MonthsBlock {...blockProps} ready={firstDayLoaded} />
       <OrdersBlock {...blockProps} />
       <ChartBlock {...blockProps} />
       <UsersBlock {...blockProps} />
@@ -167,6 +195,75 @@ function TopBlock({ today, firstDay }: BlockProps) {
       <PeriodPicker value={period} onChange={setPeriod} today={today} firstDay={firstDay} />
       {stats ? <TopProducts rows={stats.top} /> : <Loading />}
     </Collapsible>
+  );
+}
+
+/** Продажі по місяцях за весь час: графік + таблиця (замовлення, виручка, медіанний чек). */
+function MonthsBlock({ today, firstDay, ready }: BlockProps & { ready: boolean }) {
+  const [metric, setMetric] = useState<Metric>("revenue");
+  return (
+    <Collapsible title="Продажі по місяцях" storageKey="stats:months" defaultOpen>
+      <div className={s.presetRow} style={{ margin: 0, padding: "clamp(10px, 3vw, 14px) clamp(10px, 3vw, 22px) 0" }}>
+        {([["revenue", "Виручка"], ["count", "Замовлення"], ["median", "Медіанний чек"]] as const).map(([v, l]) => (
+          <button key={v} onClick={() => setMetric(v)} aria-pressed={metric === v}
+            className={`chip square ${metric === v ? "active" : ""}`}>{l}</button>
+        ))}
+      </div>
+      {/* поки не знаємо дату першого замовлення — не показуємо, інакше на мить був би лише поточний місяць */}
+      {ready ? <MonthsBody today={today} firstDay={firstDay} metric={metric} /> : <Loading />}
+    </Collapsible>
+  );
+}
+
+/** Окремо від MonthsBlock, щоб замовлення за весь час вантажилися, лише коли блок розгорнуто. */
+function MonthsBody({ today, firstDay, metric }: BlockProps & { metric: Metric }) {
+  const period = presetPeriod("all", today, firstDay);
+  const orders = usePeriodOrders(period);
+  const [all, setAll] = useState(false);
+  const months = useMemo(() => (orders ? computeMonths(orders, period.from, period.to) : null), [orders, period.from, period.to]);
+  if (!months) return <Loading />;
+  if (!months.some((m) => m.count)) return <p className={s.hint} style={{ padding: 16, margin: 0 }}>Ще немає замовлень.</p>;
+  const newestFirst = [...months].reverse();
+  const shown = all ? newestFirst : newestFirst.slice(0, MONTHS_LIMIT);
+  const cell = (m: Metric): CSSProperties => ({
+    padding: "8px 0 8px 8px", textAlign: "right", whiteSpace: "nowrap",
+    ...(m === metric ? { fontWeight: 700 } : { color: "var(--text-secondary)" }),
+  });
+  const head: CSSProperties = { padding: "0 0 8px 8px", textAlign: "right", fontWeight: 400, verticalAlign: "bottom" };
+  return (
+    <>
+      <DayChart days={months} metric={metric} byMonth />
+      <div style={{ padding: "0 clamp(10px, 3vw, 22px) clamp(10px, 3vw, 16px)" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, fontVariantNumeric: "tabular-nums" }}>
+          <thead>
+            <tr style={{ fontSize: 11, letterSpacing: 1, textTransform: "uppercase", color: "var(--text-secondary)" }}>
+              <th scope="col" style={{ ...head, paddingLeft: 0, textAlign: "left" }}>Місяць</th>
+              <th scope="col" style={head}>Замовл.</th>
+              <th scope="col" style={head}>Виручка</th>
+              <th scope="col" style={head}>Медіанний чек</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((m) => (
+              <tr key={m.day} style={{ borderTop: "1px solid var(--border)" }}>
+                <th scope="row" style={{ padding: "8px 0", textAlign: "left", fontWeight: 400 }}>
+                  {monthLabel(m.day)}
+                  {m.day === today.slice(0, 7) && <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>ще триває</div>}
+                </th>
+                <td style={cell("count")}>{m.count}</td>
+                <td style={cell("revenue")}>{money(m.revenue)}</td>
+                <td style={cell("median")}>{m.count ? money(m.median) : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {months.length > MONTHS_LIMIT && (
+          <button className={`${s.btn} ${s.btnGhost} ${s.btnSmall}`} style={{ marginTop: 12 }} onClick={() => setAll((v) => !v)}>
+            {all ? "Згорнути" : `Показати більше (ще ${months.length - MONTHS_LIMIT})`}
+          </button>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -236,6 +333,8 @@ function UsersBlock({ today, firstDay }: BlockProps) {
 const BLOCK_PAD = { padding: "clamp(8px, 2.5vw, 16px) clamp(10px, 3vw, 22px)" } as const;
 
 const TOP_LIMIT = 10;
+/** Скільки останніх місяців у таблиці «Продажі по місяцях» до «Показати більше». */
+const MONTHS_LIMIT = 12;
 /** Категорії, яких немає в «Топ товарів» (slug). */
 const TOP_EXCLUDE = new Set(["додатково"]);
 const CUST_REG = "/admin/customers?tab=registered";
@@ -309,11 +408,12 @@ function Stat({ num, label, sub, href }: { num: string | number; label: string; 
 }
 
 /** Стовпчики по днях: одна метрика, одна шкала; підказка при наведенні. */
-function DayChart({ days, metric, byMonth }: { days: { day: string; count: number; revenue: number }[]; metric: Metric; byMonth: boolean }) {
+function DayChart({ days, metric, byMonth }: { days: Bucket[]; metric: Metric; byMonth: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
   const isMobile = useIsMobile(700);
   const label = byMonth ? monthLabel : dayLabel;
-  const val = (d: { count: number; revenue: number }) => (metric === "count" ? d.count : d.revenue);
+  const val = (d: Bucket) => (metric === "count" ? d.count : metric === "median" ? d.median ?? 0 : d.revenue);
+  const medianText = (d: Bucket) => (d.median !== undefined && d.count ? ` · медіана ${money(d.median)}` : "");
   const max = Math.max(1, ...days.map(val));
   const fmt = (n: number) => (metric === "count" ? String(n) : money(n));
   // підписи осі X — не частіше ніж ~6 (телефон) / ~12 (ширше) на графік
@@ -323,14 +423,14 @@ function DayChart({ days, metric, byMonth }: { days: { day: string; count: numbe
   return (
     <div style={{ padding: "clamp(12px, 3vw, 18px) clamp(12px, 3vw, 22px) clamp(14px, 3vw, 22px)" }}>
       <div style={{ height: 22, fontSize: 13, color: "var(--text-secondary)" }}>
-        {h ? <>{label(h.day)}: <b style={{ color: "var(--text-primary)" }}>{h.count} замовл.</b> · {money(h.revenue)}</>
+        {h ? <>{label(h.day)}: <b style={{ color: "var(--text-primary)" }}>{h.count} замовл.</b> · {money(h.revenue)}{medianText(h)}</>
           : `Максимум за ${byMonth ? "місяць" : "день"}: ${fmt(Math.max(0, ...days.map(val)))}`}
       </div>
       <div style={{ display: "flex", alignItems: "flex-end", gap: 2, height: isMobile ? 140 : 180, borderBottom: "1px solid var(--border-light)" }}
         onMouseLeave={() => setHover(null)}>
         {days.map((d, i) => (
           <div key={d.day} onMouseEnter={() => setHover(i)} onClick={() => setHover(i)}
-            title={`${label(d.day)}: ${d.count} замовл. · ${money(d.revenue)}`}
+            title={`${label(d.day)}: ${d.count} замовл. · ${money(d.revenue)}${medianText(d)}`}
             style={{ flex: 1, height: "100%", display: "flex", alignItems: "flex-end", cursor: "default" }}>
             <div style={{
               width: "100%", maxWidth: 36, margin: "0 auto",
